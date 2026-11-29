@@ -1,10 +1,13 @@
-import { NATIVE_UNAVAILABLE_WARNING, isIdentifierLike, mergeRoutedResults } from "./native.js";
+import { NATIVE_PARTIAL_WARNING, NATIVE_UNAVAILABLE_WARNING, isIdentifierLike, mergeRoutedResults } from "./native.js";
 
 /** Explicit tool queries of at most this many words count as exact lookups. */
 const TOOL_SHORT_QUERY_WORDS = 3;
 
 export const ROUTED_LOW_CONFIDENCE_NOTICE =
   "Memory results for this turn are low confidence (native memory scored below the confidence threshold and/or the memory service reported no lexical match and only weak similarity), so they are probably not relevant. Treat them as weak hints, do not present them as facts, and do not read them as a verified absence or a retrieval failure.";
+
+export const ROUTED_NO_MATCH_NOTICE =
+  "Memory search found nothing good for this turn: no result reached the confidence threshold. This is low confidence, not a verified absence and not a retrieval failure; do not conclude that no relevant record exists.";
 
 const SOURCES = ["main", "archive", "documents"];
 
@@ -45,13 +48,16 @@ function combine({ native, service, serviceScope, maxResults, identifierLike }) 
   ])];
   const conflicts = [...(serviceResponse.conflicts ?? [])];
 
+  // Empty native results with a partial native index are never a verified absence.
+  const nativePartialEmpty = nativeOk && results.length === 0 && (nativeResponse.warnings ?? []).includes(NATIVE_PARTIAL_WARNING);
+
   let coverage;
   if (nativeOk && (!service || serviceOk)) {
     const serviceCoverage = serviceOk ? serviceResponse.coverage : undefined;
     if (serviceOk && serviceCoverage === undefined) {
       coverage = undefined; // service did not report coverage: stay unknown
     } else {
-      const states = { main: "searched" };
+      const states = { main: nativePartialEmpty ? "unknown" : "searched" };
       if (serviceOk) {
         for (const source of SOURCES) {
           const state = serviceCoverage?.[source];
@@ -71,7 +77,19 @@ function combine({ native, service, serviceScope, maxResults, identifierLike }) 
   const serviceUsed = results.some((item) => item.lane !== "native");
   const serviceWeak = !serviceUsed || serviceResponse.lowConfidence === true;
   const nativeUsed = results.some((item) => item.lane === "native");
-  const lowConfidence = results.length > 0 && (nativeUsed || serviceUsed) && nativeWeak && serviceWeak;
+  // Nothing found: low confidence ("nothing good found") only when native is
+  // flagged, no service hit is strong, and coverage is confirmed complete.
+  // Failures, partial coverage and warnings keep their own notices.
+  const serviceStrong = serviceOk && serviceResponse.results.length > 0 && serviceResponse.lowConfidence !== true;
+  // A service that reports no coverage is judged by the receipt (clean response = searched).
+  const serviceWarnings = serviceResponse.warnings ?? [];
+  const coverageComplete = coverage
+    ? SOURCES.every((source) => ["searched", "not_searched"].includes(coverage[source]))
+    : serviceWarnings.length === 0;
+  const emptyNoMatch = results.length === 0 && nativeOk && nativeResponse.lowConfidence === true
+    && !serviceStrong && !nativePartialEmpty && coverageComplete && (!service || serviceOk);
+  const lowConfidence = emptyNoMatch
+    || (results.length > 0 && (nativeUsed || serviceUsed) && nativeWeak && serviceWeak);
   return {
     results,
     warnings,

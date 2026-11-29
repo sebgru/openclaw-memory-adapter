@@ -137,7 +137,7 @@ goes to the external service exactly as before.
   "sources": ["memory"],
   "sourceQuota": { "memory": 3, "sessions": 2 },
   "lowConfidenceMode": "off",
-  "lowConfidenceScore": 0.35,
+  "lowConfidenceScore": 0.44,
   "timeoutMs": 2500,
   "promptServiceScope": "none"
 }
@@ -149,7 +149,7 @@ goes to the external service exactly as before.
 | `sources` | `["memory"]` | Native corpora to search: `memory` and/or `sessions`. |
 | `sourceQuota` | `{ "memory": 3, "sessions": 2 }` | With both `sources`, slots per corpus (0–10 each). Each corpus is searched separately; free slots are filled by score. |
 | `lowConfidenceMode` | `"off"` | Native low-confidence rule: `off`, `score` or `lexical`. See Disclosure. |
-| `lowConfidenceScore` | `0.35` | Score threshold used by the `score` and `lexical` modes. `0` disables both. |
+| `lowConfidenceScore` | `0.44` | Score threshold used by the `score` and `lexical` modes (frozen default, not tuned). `0` disables both. |
 | `timeoutMs` | `2500` | Native lane budget (250–6000 ms), also capped by `timeoutMs`. |
 | `promptServiceScope` | `"none"` | Extra service lane for every prompt-hook turn: `none`, `main` or `all`. |
 
@@ -190,22 +190,39 @@ of the other, and the selection is ordered by score. Without a split,
 session chunks took most top-5 slots in a 51-query evaluation (48/51); the
 simulated 3+2 split reached 34/43 top-3 against 24/43 unmixed.
 
-**Disclosure (R8).** Native memory emits no low-confidence signal, and an
-absolute score is not a reliable one: with session chunks indexed, top scores
-for no-match queries (0.35–0.44) overlap the lowest correct hits (0.445).
-`lowConfidenceMode` therefore defaults to `off`.
+**Disclosure (R8).** Native memory emits no low-confidence signal.
+`lowConfidenceMode` defaults to `off`.
 
-- `score`: flag when the best native score is below `lowConfidenceScore`.
-  This only separated no-match from hits in a 20-case set without sessions.
+- `score`: flag when the best native score is below `lowConfidenceScore`
+  (default `0.44`, frozen). An empty native result counts as a best score of
+  `0`, so "nothing good found" is flagged too.
 - `lexical`: flag only when both signals agree: no returned excerpt or path
   shares a content term with the query (terms of four or more characters,
   minus common English/German stopwords, matched on their first five
-  characters), and the best score is below `lowConfidenceScore`. A strong
-  cross-language semantic hit is therefore not flagged. This rule is not yet
-  validated on a labelled no-match set.
+  characters), and the best score is below `lowConfidenceScore`. It never
+  flags an empty result. Not validated on a labelled no-match set.
+
+**The `score` rule is a provisional calibrated heuristic, not a reliable
+separator.** The 0.44 threshold was selected on a development set and
+evaluated once on a held-out set (1/23 hits falsely flagged, 1/12 no-match
+queries missed). The development margin is only 0.000239 (closest no-match
+0.439761 against closest hit 0.441231), and held-out scores overlap (a correct
+hit at 0.436688, a no-match at 0.469051). It must be validated on an untouched,
+memory-only query set at F.1 scope (after relocation) before it is claimed to
+close R8 there. Do not tune the threshold on the held-out set.
 
 When a mode flags native results, the merged answer is flagged only when every
-contributing lane is weak, with a fixed notice in legacy and receipt mode.
+contributing lane is weak, with a fixed notice in legacy and receipt mode; a
+strong service hit lifts the flag.
+
+When the flagged native result is empty, the notice says "nothing good found"
+(low confidence, not a verified absence, not a retrieval failure) and receipts
+use status `no_match` instead of `absent`. This only applies when the native
+lane succeeded and every requested source was confirmed searched: a failed
+native or service lane, a partial native index, unavailable or unconfirmed
+source coverage, or a strong service hit keeps its own notice and is never
+relabelled as no-match. An empty native result with a partial native index now
+reports unverified coverage instead of a verified absence, in every mode.
 Independently of the mode, a failed native lane adds a fixed "native memory
 unavailable" notice, and receipts never report a verified absence for that
 turn.
