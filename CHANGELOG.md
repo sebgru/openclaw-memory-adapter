@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.15.0
 
 - Add a disabled-by-default private mail lane (`mail.enabled`). `unified_memory_search` gains `scope: "mail"`, which calls the memory service's protected `/unified/search?scope=mail` lane with the new `mail.accessToken` SecretRef sent as `X-Mail-Access`. Optional `mail.intentRouting` appends a labelled mail section to `all`-scope queries with explicit mail wording. The prompt hook never searches mail.
 - The mail token is sent only after the facts owner-private guard (now shared as `ownerPrivateGuard`) passes before and after the request: group chats, other users, cron/heartbeat/plugin-woken turns, forwarded input and subagent sessions are refused. Refusals and failures are disclosed as unavailable, never as "no mail"; logs carry static reason codes only.
