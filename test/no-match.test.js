@@ -184,6 +184,9 @@ test("partial coverage notices win over the no-match disclosure", async () => {
   assert.equal(strict.tool.details.receipt.status, "unverified");
   assert.doesNotMatch(textOf(strict.receipt), ABSENCE);
   assert.ok(!textOf(strict.receipt).includes(ROUTED_NO_MATCH_NOTICE));
+  assert.ok(!textOf(strict.legacy).includes(ROUTED_NO_MATCH_NOTICE), "legacy hook applies the same coverage precedence");
+  assert.equal(strict.tool.details.lowConfidence, false);
+  assert.equal(strict.receipt.prependContext.includes(ROUTED_NO_MATCH_NOTICE), false);
   const unavailable = await allSurfaces({ native: [], service: () => ok({ results: [], coverage: { ...full, archive: "unavailable" } }) });
   assert.match(textOf(unavailable.receipt), /Memory retrieval unavailable/);
   const partial = await allSurfaces({ native: [], nativeCoverage: "partial", service: () => ok({ results: [], coverage: full }) });
@@ -270,4 +273,41 @@ test("receipt: noMatch only replaces the verified-absence status", () => {
   assert.equal(buildReceipt({ ...base, noMatch: true, resultCount: 1, includedCount: 1 }).status, "found");
   assert.equal(buildReceipt({ ...base, noMatch: true, resultCount: 1, includedCount: 1 }).lowConfidence, false);
   assert.equal(buildReceipt({ ...base, conflicts: ["x"], noMatch: true }).status, "conflicting");
+});
+
+test("cross-surface agreement: tool, legacy hook and receipt share one no-match verdict", async () => {
+  const strictConfig = { ...scoreMode({ promptServiceScope: "all" }), requireServiceCoverage: true };
+  const cases = [
+    { label: "clean complete empty", backends: { native: [], service: () => ok({ results: [], coverage: full }) }, config: undefined, noMatch: true },
+    { label: "no coverage, not required", backends: { native: [], service: () => ok({ results: [] }) }, config: undefined, noMatch: true },
+    { label: "no coverage, required", backends: { native: [], service: () => ok({ results: [] }) }, config: strictConfig, noMatch: false, status: "unverified" },
+    { label: "coverage reported, required", backends: { native: [], service: () => ok({ results: [], coverage: full }) }, config: strictConfig, noMatch: true },
+  ];
+  for (const { label, backends, config, noMatch, status } of cases) {
+    const surfaces = await allSurfaces(backends, config);
+    assert.equal(surfaces.tool.content[0].text.includes(ROUTED_NO_MATCH_NOTICE), noMatch, `tool: ${label}`);
+    assert.equal(textOf(surfaces.legacy).includes(ROUTED_NO_MATCH_NOTICE), noMatch, `legacy: ${label}`);
+    assert.equal(textOf(surfaces.receipt).includes(ROUTED_NO_MATCH_NOTICE), noMatch, `receipt: ${label}`);
+    assert.equal(surfaces.tool.details.receipt.status, status ?? "no_match", label);
+  }
+});
+
+test("a strong service copy of a native-owned item lifts the flag with weak or empty native results", async () => {
+  const settings = { timeoutMs: 1000, sources: ["memory"] };
+  const search = (nativeResults, serviceResponse) => routedToolSearch({
+    query: "which note covers the grand piano", scope: "all", ctx: {}, config: {}, settings,
+    searchNative: async () => ({ results: nativeResults, warnings: [], lowConfidence: true }),
+    searchService: async () => serviceResponse,
+  });
+  const copy = serviceItem("c", "memory/a.md");
+  const weakNative = [{ ...nativeHit("memory/other.md", 0.2), lane: "native" }];
+  for (const nativeResults of [[], weakNative]) {
+    const lifted = await search(nativeResults, { results: [copy], warnings: [], coverage: full });
+    assert.equal(lifted.results.length, nativeResults.length);
+    assert.equal(Object.hasOwn(lifted, "lowConfidence"), false);
+    const weakCopy = await search(nativeResults, { results: [copy], warnings: [], coverage: full, lowConfidence: true });
+    assert.equal(weakCopy.lowConfidence, true, "a weak service copy does not lift");
+  }
+  const unrelated = await search(weakNative, { results: [], warnings: [], coverage: full });
+  assert.equal(unrelated.lowConfidence, true, "no service hit at all keeps the flag");
 });
