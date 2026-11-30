@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.15.1
+
+- Freeze the `score` low-confidence rule at a default threshold of `0.44` (was
+  `0.35`), and treat an empty native result as score `0` so it is flagged.
+  Empty flagged native results now disclose "nothing good found" (receipt status
+  `no_match`) instead of a verified absence; unavailable and partial-coverage
+  notices still win, and a strong service hit lifts the flag. The `score` rule
+  remains a provisional calibrated heuristic (development margin `0.000239`,
+  overlapping held-out scores) pending validation on an untouched memory-only
+  set at F.1 scope.
+- The shared default low-confidence threshold moves to `0.44`, so `lexical` users
+  without an explicit `lowConfidenceScore` also inherit it; set the threshold
+  explicitly to keep the old value.
+- The legacy prompt hook applies the same coverage precedence as receipts with
+  `requireServiceCoverage: true`, and a strong service copy of a native-owned
+  note lifts the flag even when merging filters it out.
+- Behaviour change in every mode: an empty native result with a partial native
+  index reports `unverified` coverage instead of verified absence.
+
 ## 1.15.0
 
 - Add a disabled-by-default private mail lane (`mail.enabled`). `unified_memory_search` gains `scope: "mail"`, which calls the memory service's protected `/unified/search?scope=mail` lane with the new `mail.accessToken` SecretRef sent as `X-Mail-Access`. Optional `mail.intentRouting` appends a labelled mail section to `all`-scope queries with explicit mail wording. The prompt hook never searches mail.
