@@ -6,7 +6,7 @@ import { detectTopics, mergeDocumentLane, topicTriggerSettings } from "./src/top
 import { expandLinkedAlias, extractEntityTarget, hasEntityEvidence, isDocumentIdentifier, mergeSearchResponses } from "./src/entity-query.js";
 import { NATIVE_UNAVAILABLE_NOTICE, createNativeSearch, nativeRoutingSettings } from "./src/native.js";
 import { MAIL_UNAVAILABLE_NOTICE, createMail, hasMailIntent } from "./src/mail.js";
-import { ROUTED_LOW_CONFIDENCE_NOTICE, requestedSources, routedPromptBaseline, routedToolSearch } from "./src/routing.js";
+import { ROUTED_LOW_CONFIDENCE_NOTICE, ROUTED_NO_MATCH_NOTICE, requestedSources, routedPromptBaseline, routedToolSearch } from "./src/routing.js";
 
 const FAILURE_NOTICE = "Memory retrieval unavailable; do not assert facts from memory without verifying through another source.";
 const TOPIC_DOCUMENTS_NOTICE = "The focused document search for this turn's topic was unavailable; the general search still ran, so do not claim that no matching document exists.";
@@ -230,7 +230,7 @@ export default definePluginEntry({
           const entityWarning = targetedSearchUnavailable
             ? "The targeted memory search for an explicitly named entity was unavailable; do not claim that entity was absent."
             : "";
-          const lowConfidenceWarning = context && lowConfidence ? lowConfidenceNotice : "";
+          const lowConfidenceWarning = lowConfidence ? (context ? lowConfidenceNotice : (results.length === 0 && routing.enabled ? ROUTED_NO_MATCH_NOTICE : "")) : "";
           const topicWarning = documents?.failed ? TOPIC_DOCUMENTS_NOTICE : "";
           const nativeWarning = nativeUnavailable ? NATIVE_UNAVAILABLE_NOTICE : "";
           const prependContext = [factNotice, context, lowConfidenceWarning, entityWarning, topicWarning, nativeWarning].filter(Boolean).join("\n\n");
@@ -250,6 +250,7 @@ export default definePluginEntry({
           requireCoverage: config.requireServiceCoverage === true,
           truncated,
           lowConfidence,
+          noMatch: routing.enabled && lowConfidence === true && results.length === 0,
         });
         logReceiptTrace(api, receipt);
         const notice = formatReceiptNotice(receipt, routing.enabled ? { lowConfidenceNotice } : undefined);
@@ -355,10 +356,12 @@ export default definePluginEntry({
               requireCoverage: config.requireServiceCoverage === true,
               truncated,
               lowConfidence,
+              noMatch: Boolean(routed) && lowConfidence === true && results.length === 0,
             });
             const textParts = [factNotice].filter(Boolean);
             if (results.length === 0) {
               textParts.push("No memory results.");
+              if (receipt.status === "no_match") textParts.push(ROUTED_NO_MATCH_NOTICE);
             } else {
               textParts.push(context);
               if (receipt.lowConfidence) textParts.push(lowConfidenceNotice);

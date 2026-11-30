@@ -41,17 +41,17 @@ function fakeHost({ hits = [], capabilities = { sources: ["memory", "sessions"] 
 
 const ctx = { agentId: "main", sessionKey: "agent:main:main", sessionId: "s-1" };
 
-test("nativeRoutingSettings defaults to off with the C.3 threshold", () => {
+test("nativeRoutingSettings defaults to off with the frozen 0.44 threshold", () => {
   assert.deepEqual(nativeRoutingSettings(undefined), {
     enabled: false,
     sources: ["memory"],
     lowConfidenceMode: "off",
-    lowConfidenceScore: 0.35,
+    lowConfidenceScore: 0.44,
     sourceQuota: { memory: 3, sessions: 2 },
     timeoutMs: 2500,
     promptServiceScope: "none",
   });
-  assert.equal(DEFAULT_LOW_CONFIDENCE_SCORE, 0.35);
+  assert.equal(DEFAULT_LOW_CONFIDENCE_SCORE, 0.44);
   assert.equal(nativeRoutingSettings({ enabled: "yes" }).enabled, false);
   assert.equal(nativeRoutingSettings([]).enabled, false);
   const custom = nativeRoutingSettings({
@@ -75,7 +75,7 @@ test("nativeRoutingSettings defaults to off with the C.3 threshold", () => {
   assert.equal(nativeRoutingSettings({ lowConfidenceMode: "margin" }).lowConfidenceMode, "off");
   assert.deepEqual(nativeRoutingSettings({ sourceQuota: { memory: 11, sessions: -1 } }).sourceQuota, { memory: 3, sessions: 2 });
   assert.deepEqual(nativeRoutingSettings({ sourceQuota: [] }).sourceQuota, { memory: 3, sessions: 2 });
-  assert.equal(nativeRoutingSettings({ lowConfidenceScore: 2 }).lowConfidenceScore, 0.35);
+  assert.equal(nativeRoutingSettings({ lowConfidenceScore: 2 }).lowConfidenceScore, 0.44);
   assert.equal(nativeRoutingSettings({ lowConfidenceScore: 0 }).lowConfidenceScore, 0);
   assert.equal(nativeRoutingSettings({ timeoutMs: 10 }).timeoutMs, 250);
   assert.deepEqual(nativeRoutingSettings({ sources: ["bogus"] }).sources, ["memory"]);
@@ -137,7 +137,10 @@ test("isNativeLowConfidence uses the top score against the threshold", () => {
   assert.equal(isNativeLowConfidence([{ score: 0.32 }], 0.35), true);
   assert.equal(isNativeLowConfidence([{ score: 0.35 }], 0.35), false);
   assert.equal(isNativeLowConfidence([{ score: 0.2 }, { score: 0.5 }], 0.35), false);
-  assert.equal(isNativeLowConfidence([], 0.35), false);
+  assert.equal(isNativeLowConfidence([], 0.35), true, "empty results score 0");
+  assert.equal(isNativeLowConfidence([], 0), false, "threshold 0 disables for empty results too");
+  assert.equal(isNativeLowConfidence([{ score: 0.4399 }], 0.44), true);
+  assert.equal(isNativeLowConfidence([{ score: 0.44 }], 0.44), false, "frozen boundary is exclusive");
   assert.equal(isNativeLowConfidence([{ score: undefined }], 0.35), false, "unknown score is not weak");
   assert.equal(isNativeLowConfidence([{ score: 0.1 }], 0), false, "threshold 0 disables");
   assert.equal(isNativeLowConfidence(undefined, 0.35), false);

@@ -195,7 +195,7 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "default": 0.35
+            "default": 0.44
           },
           "timeoutMs": {
             "type": "integer",

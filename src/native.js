@@ -12,7 +12,7 @@
  * filtered by the selected memory plugin exactly as for its own tools.
  */
 
-const DEFAULT_LOW_CONFIDENCE_SCORE = 0.35;
+const DEFAULT_LOW_CONFIDENCE_SCORE = 0.44;
 const VALID_LOW_CONFIDENCE_MODES = ["off", "score", "lexical"];
 const DEFAULT_SOURCE_QUOTA = Object.freeze({ memory: 3, sessions: 2 });
 const MAX_SOURCE_QUOTA = 10;
@@ -30,6 +30,7 @@ export const NATIVE_LOW_CONFIDENCE_NOTICE =
 export const NATIVE_UNAVAILABLE_NOTICE =
   "Native memory (notes, curated memory, sessions) was unavailable for this turn; other memory sources may still have been searched. Do not claim that no matching note exists.";
 export const NATIVE_UNAVAILABLE_WARNING = "native memory unavailable";
+export const NATIVE_PARTIAL_WARNING = "native: index coverage partial";
 
 /**
  * Normalizes the `nativeRouting` plugin config. `enabled` defaults to false;
@@ -133,13 +134,16 @@ export function normalizeNativeHits(hits, maxResults, maxResultTextLength = MAX_
 }
 
 /**
- * Score rule: non-empty and best score below the threshold. A missing score
- * counts as unknown, not as weak. With session chunks indexed, no-match top
- * scores (0.35-0.44) overlap correct hits (>= 0.445), so this rule alone is
- * not a reliable signal; see `nativeLowConfidence`.
+ * Score rule (frozen at 0.44): best score below the threshold, and an empty
+ * result set counts as a best score of 0, so "nothing found" is low
+ * confidence. A missing score on a returned result counts as unknown, not as
+ * weak. Provisional calibrated heuristic: the development margin is 0.000239
+ * and held-out scores overlap (positive 0.436688, negative 0.469051), so it is
+ * not a reliable separator; see `nativeLowConfidence`.
  */
 export function isNativeLowConfidence(results, threshold) {
-  if (!Array.isArray(results) || results.length === 0 || !(threshold > 0)) return false;
+  if (!Array.isArray(results) || !(threshold > 0)) return false;
+  if (results.length === 0) return true;
   const scores = results.map((result) => result.score).filter((score) => Number.isFinite(score));
   if (scores.length !== results.length) return false;
   return Math.max(...scores) < threshold;
@@ -178,8 +182,9 @@ export function lacksLexicalEvidence(results, query) {
  * Native emits no low-confidence signal (C.3 condition 2). Modes:
  * - `off` (default): never flag. A single absolute score does not separate
  *   no-match from correct hits once sessions are indexed (C.3 follow-up).
- * - `score`: best score below `lowConfidenceScore` (validated only without
- *   session chunks).
+ * - `score`: best score below `lowConfidenceScore` (default 0.44, frozen;
+ *   empty results score 0). Provisional: needs validation on an untouched
+ *   memory-only set at F.1 scope.
  * - `lexical`: no lexical evidence and best score below `lowConfidenceScore`;
  *   both signals must agree, so cross-language semantic hits with a strong
  *   score are not flagged. Unvalidated: needs a labelled no-match set.
@@ -299,7 +304,7 @@ export function createNativeSearch(api, { loadHost = defaultLoadHost } = {}) {
         : normalized[0];
       const warnings = [];
       if (pages.some((page) => page?.coverage === "partial" || typeof page?.warning === "string")) {
-        warnings.push("native: index coverage partial");
+        warnings.push(NATIVE_PARTIAL_WARNING);
       }
       return {
         results,

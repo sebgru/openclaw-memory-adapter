@@ -50,6 +50,7 @@ function buildReceipt({
   coverage,
   requireCoverage = false,
   lowConfidence = false,
+  noMatch = false,
 }) {
   const requestedSources = sourcesForScope(scope);
   const boundedWarnings = boundedMessages(warnings, MAX_WARNINGS);
@@ -105,6 +106,10 @@ function buildReceipt({
     // never a verified absence.
     status = "unverified";
     absent = searched;
+  } else if (noMatch) {
+    // Routed low-confidence empty result: nothing good found, not a verified absence.
+    status = "no_match";
+    absent = searched;
   } else {
     status = "absent";
     absent = searched;
@@ -130,7 +135,7 @@ function buildReceipt({
     noContentIncluded,
     // Additive, results-only signal: never changes `status` (a flagged
     // result set is still "found", not an absence or a failure).
-    lowConfidence: !error && boundedResultCount > 0 && lowConfidence === true,
+    lowConfidence: !error && (boundedResultCount > 0 ? lowConfidence === true : status === "no_match"),
     timing: {
       startedAt,
       endedAt,
@@ -144,6 +149,8 @@ const STATUS_NOTICES = {
     "Memory retrieval unavailable; do not assert facts from memory without verifying through another source.",
   absent:
     "Memory search completed for this turn with no relevant results. This is a verified absence, not a retrieval failure or a claim that no record could ever exist.",
+  no_match:
+    "Memory search found nothing good for this turn: no result reached the confidence threshold. This is low confidence, not a verified absence and not a retrieval failure; do not conclude that no relevant record exists.",
   unverified:
     "Memory search returned no results, but not every requested source was confirmed as searched. This is not a verified absence; do not conclude that no relevant record exists.",
   conflicting:
@@ -169,7 +176,9 @@ function formatReceiptNotice(receipt, { lowConfidenceNotice } = {}) {
     );
   }
 
-  if (receipt.lowConfidence && lowConfidenceNotice) {
+  if (receipt.status === "no_match") {
+    // The status notice already discloses low confidence for an empty result.
+  } else if (receipt.lowConfidence && lowConfidenceNotice) {
     parts.push(lowConfidenceNotice);
   } else if (receipt.lowConfidence) {
     parts.push(
