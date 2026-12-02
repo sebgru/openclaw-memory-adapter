@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Return actionable, coded fact proposal/confirmation errors for expiry, supersession, lost/reset drafts, unsafe-content rules and backend validation. Rejected values and arbitrary backend bodies are never echoed; generic backend validation receives labelled local schema hints.
+- Retain drafts after backend/transient confirmation errors for same-id retries until expiry, while serializing concurrent confirms and consuming only validated successful responses. Uncertain outcomes are never acknowledged as saves.
+- Allow glucose-monitoring descriptions for `health.device` without removing credential, dosage or other transient-health screening.
+- Skip automatic facts quietly when the hook lacks the owner flag (debug diagnostic only); explicit tools and all authorization gates remain fail-closed.
+
 ## 1.15.1
 
 - Freeze the `score` low-confidence rule at a default threshold of `0.44` (was

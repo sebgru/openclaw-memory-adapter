@@ -20,8 +20,11 @@ export const DraftParameters = {
 function safeDraft(params) {
   const text = JSON.stringify(params).normalize("NFKC").replace(/\p{Cf}/gu, "");
   // Defense in depth, not a substitute for the agent's semantic screening.
-  if (!REGISTRY.includes(params.predicate) || text.length > 8000 ||
-      /password|passphrase|secret|token|api.?key|credential|парол|секрет|passwort|kennwort|\bpin\b|\botp\b|\bcvv\b|\biban\b|glucose|symptom|dosage|[a-f0-9]{32}|[A-Za-z0-9+/]{40}/iu.test(text)) throw new Error("unsafe draft");
+  if (!REGISTRY.includes(params.predicate)) throw new FactsFailure("UNSAFE_PREDICATE");
+  if (text.length > 8000) throw new FactsFailure("UNSAFE_SIZE");
+  if (/password|passphrase|secret|token|api.?key|credential|парол|секрет|passwort|kennwort|\bpin\b|\botp\b|\bcvv\b|\biban\b|[a-f0-9]{32}|[A-Za-z0-9+/]{40}/iu.test(text)) throw new FactsFailure("UNSAFE_CREDENTIAL");
+  // Device descriptions may name glucose monitoring; readings remain out of scope.
+  if (/symptom|dosage/iu.test(text) || params.predicate !== "health.device" && /glucose/iu.test(text)) throw new FactsFailure("UNSAFE_TRANSIENT_HEALTH");
   return Object.fromEntries(Object.entries(params).filter(([key]) => Object.hasOwn(DraftParameters.properties, key)));
 }
 export function renderCurrentState(block, restricted = false) {
@@ -36,7 +39,64 @@ export function renderCurrentState(block, restricted = false) {
 }
 // Only locally minted codes may reach the logger; never stringify caught errors.
 export class FactsFailure extends Error {
-  constructor(reason) { super("facts unavailable"); this.reason = reason; }
+  constructor(reason, validation) { super("facts unavailable"); this.reason = reason; this.validation = validation; }
+}
+// Only schema vocabulary and reviewed, value-free backend reasons enter tool output.
+const VALIDATION_REASONS = {
+  "privacy class below registry/subject policy": ["privacy_class", "must satisfy the registry/subject privacy policy (family for spouse/child subjects, or restricted)"],
+  "set membership requires item_key": ["item_key", "is required for set membership"],
+  "item_key only applies to sets": ["item_key", "only applies to sets"],
+  "registry type or unit mismatch": ["value_type/unit", "must match the predicate registry"],
+  "draft missing or expired": ["draft_id", "is missing or expired at the backend; propose a fresh draft"],
+  "target changed; create a fresh draft": ["target_fact_ids", "target changed; create a fresh draft"],
+  "replacement changed; create a fresh draft": ["target_fact_ids", "replacement changed; create a fresh draft"],
+};
+function validationDetail(data, body = {}) {
+  const reason = data?.error;
+  if (typeof reason === "string" && Object.hasOwn(VALIDATION_REASONS, reason)) {
+    const [field, message] = VALIDATION_REASONS[reason];
+    return { field, reason, hint: message };
+  }
+  // Current backend deliberately hides schema errors behind this fixed message.
+  // Label payload-derived hints honestly, not as detailed backend diagnostics.
+  if (reason === "invalid or expired fact capture") {
+    if (["structured", "address"].includes(body.value_type) &&
+        (!body.value || typeof body.value !== "object" || Array.isArray(body.value))) {
+      return { field: "value", reason, hint: "value must be an object for structured/address facts" };
+    }
+    if (/^person:(?:spouse|child)/u.test(body.subject) && !["family", "restricted"].includes(body.privacy_class)) {
+      return { field: "privacy_class", reason, hint: "privacy_class must be family (or restricted) for spouse/child subjects" };
+    }
+    return { reason };
+  }
+  return { reason: "backend did not provide a recognized value-free validation reason" };
+}
+const WRITE_MESSAGES = {
+  DRAFT_EXPIRED: "Draft expired (five-minute TTL or backend expiry). Propose a fresh draft and ask for confirmation again.",
+  DRAFT_SUPERSEDED: "Draft superseded by a newer proposal. Use the newer proposal only after its own owner confirmation.",
+  DRAFT_LOST: "Draft unavailable in this adapter; it may have been lost after a restart. Propose a fresh draft and ask for confirmation again.",
+  DRAFT_RESET: "Draft unavailable after a session reset. Propose a fresh draft and ask for confirmation again.",
+  DRAFT_CONSUMED: "Draft already confirmed; do not confirm it again.",
+  DRAFT_FOREIGN: "Draft unavailable for this sender or session. No confirmation was sent.",
+  DRAFT_IN_FLIGHT: "Confirmation already in progress for this draft. Wait for its result.",
+  UNSAFE_PREDICATE: "Draft rejected by unsafe-content rule: predicate not in the approved registry.",
+  UNSAFE_SIZE: "Draft rejected by unsafe-content rule: maximum draft size (8000 characters).",
+  UNSAFE_CREDENTIAL: "Draft rejected by unsafe-content rule: credential-like content.",
+  UNSAFE_TRANSIENT_HEALTH: "Draft rejected by unsafe-content rule: transient health/readings or dosage content.",
+};
+function writeFailure(error, stage, retryable) {
+  const code = error instanceof FactsFailure ? error.reason : "UNKNOWN";
+  const validation = error instanceof FactsFailure ? error.validation : undefined;
+  let message = WRITE_MESSAGES[code];
+  if (code === "HTTP_400") {
+    message = "Backend validation rejected the fact change (HTTP 400): " +
+      (validation.field ? validation.field + ": " : "") + validation.reason + "." +
+      (validation.hint ? " Local schema hint: " + validation.hint + "." : "");
+  }
+  message ??= `Fact ${stage} unavailable (${code}). No successful save is acknowledged.`;
+  if (stage === "propose") message += " No draft is confirmable from this failed proposal.";
+  else if (retryable) message += " The local draft is retained until expiry; the backend outcome is unverified. Retry only this same draft id after the error is resolved.";
+  return { content: [{ type: "text", text: message }], isError: true, details: { code, ...validation } };
 }
 const HINT_FIELDS = ["senderIsOwner", "memoryAudience", "assertMemoryAudienceCurrent", "assertInvocationCurrent", "trigger", "runKind", "runType", "chatType", "inputProvenance", "oneShotCliRun", "memoryFlush", "sessionId", "sessionKey", "messageProvenance"];
 // Owner-private authorization shared by facts and the private mail lane.
@@ -89,7 +149,9 @@ export function ownerPrivateGuard(enabled) {
 }
 export function createFacts(api, config) {
   const pending = new Map();
+  const retired = new Map();
   let generation = 0;
+  let generationReason = "DRAFT_SUPERSEDED";
   // Bound retention and suppress repeated registry fan-out failures per session.
   const diagnostics = new Map();
   function diagnose(ctx, stage, error) {
@@ -103,7 +165,9 @@ export function createFacts(api, config) {
       if (diagnostics.has(key)) return;
       if (diagnostics.size >= 256) diagnostics.delete(diagnostics.keys().next().value);
       diagnostics.set(key, now);
-      api.logger?.warn?.(`memory-adapter: facts unavailable stage=${stage} reason=${reason} hints=${JSON.stringify(hints)}`);
+      const quiet = stage === "hook-current" && reason === "OWNER_FLAG_MISSING";
+      const level = quiet ? "debug" : "warn";
+      api.logger?.[level]?.(`memory-adapter: facts ${quiet ? "skipped" : "unavailable"} stage=${stage} reason=${reason} hints=${JSON.stringify(hints)}`);
     } catch { /* Diagnostics must not affect fail-closed results. */ }
   }
   const enabled = config.enabled !== false && config.facts?.enabled === true;
@@ -131,6 +195,12 @@ export function createFacts(api, config) {
     }
     if (!response.ok) {
       const status = response.status;
+      if (status === 400) {
+        let data;
+        try { data = await response.json(); } catch { /* No raw body/error reaches output. */ }
+        check();
+        throw new FactsFailure("HTTP_400", validationDetail(data, body));
+      }
       throw new FactsFailure(Number.isInteger(status) && status >= 100 && status <= 599 ? `HTTP_${status}` : "UNKNOWN");
     }
     let result;
@@ -145,14 +215,28 @@ export function createFacts(api, config) {
     ctx.requesterProfileId ? ["profile", ctx.requesterProfileId] : ["session", undefined];
   const bound = (draft, ctx) => draft.session === ctx.sessionKey && draft.incarnation === ctx.sessionId &&
     draft.identityKind === identity(ctx)[0] && draft.identityId === identity(ctx)[1];
+  function retire(id, draft, reason) {
+    pending.delete(id);
+    // Bounded, process-local tombstones retain binding metadata, never fact values.
+    if (retired.size >= 256) retired.delete(retired.keys().next().value);
+    retired.set(id, { ...draft, reason });
+  }
   function prune() {
-    for (const [id, draft] of pending) if (draft.expires <= Date.now()) pending.delete(id);
+    for (const [id, draft] of pending) if (draft.expires <= Date.now()) retire(id, draft, "DRAFT_EXPIRED");
+  }
+  function draftFailure(id, ctx) {
+    const old = retired.get(id);
+    return new FactsFailure(old ? bound(old, ctx) ? old.reason : "DRAFT_FOREIGN" : "DRAFT_LOST");
+  }
+  function hookFailure(error) {
+    return error instanceof FactsFailure && error.reason === "OWNER_FLAG_MISSING" ? undefined : UNAVAILABLE;
   }
   if (enabled) {
     const reset = (event, ctx) => {
       generation++;
+      generationReason = "DRAFT_RESET";
       const key = event.sessionKey ?? ctx.sessionKey;
-      for (const [id, draft] of pending) if (draft.session === key) pending.delete(id);
+      for (const [id, draft] of pending) if (draft.session === key) retire(id, draft, "DRAFT_RESET");
     };
     api.on("session_start", reset);
     api.on("session_end", reset);
@@ -166,11 +250,12 @@ export function createFacts(api, config) {
         try {
           guard(ctx);
           // A new proposal replaces this session's previous drafts.
-          for (const [id, old] of pending) if (bound(old, ctx)) pending.delete(id);
+          for (const [id, old] of pending) if (bound(old, ctx)) retire(id, old, "DRAFT_SUPERSEDED");
           const payload = safeDraft(params);
           if (payload.action === "forget") payload.action = "retract";
           const version = ++generation;
-          const check = () => { guard(ctx); if (version !== generation) throw new Error("obsolete proposal"); };
+          generationReason = "DRAFT_SUPERSEDED";
+          const check = () => { guard(ctx); if (version !== generation) throw new FactsFailure(generationReason); };
           const draft = await request("/facts/drafts", { ...payload, origin: {
             session_ref: ctx.sessionKey + "#proposal-" + globalThis.crypto.randomUUID(), audience: "owner_private",
           } }, check);
@@ -202,7 +287,7 @@ export function createFacts(api, config) {
           return reply(readback);
         } catch (error) {
           diagnose(ctx, "propose", error);
-          return reply(UNAVAILABLE + " No draft is confirmable from this failed proposal.");
+          return writeFailure(error, "propose", false);
         }
       },
     }), { name: "memory_fact_propose" });
@@ -212,23 +297,42 @@ export function createFacts(api, config) {
       parameters: { type: "object", additionalProperties: false, properties: { draft_id: { type: "string", minLength: 1 } }, required: ["draft_id"] },
       execute: async (_id, params) => {
         prune();
+        let confirming, resultReply;
         try {
           guard(ctx);
           const draft = pending.get(params.draft_id);
-          if (!draft || !bound(draft, ctx)) throw new Error("foreign or expired draft");
-          pending.delete(params.draft_id); // Consume before await; uncertain outcomes are never retried.
+          if (!draft) throw draftFailure(params.draft_id, ctx);
+          if (!bound(draft, ctx)) throw new FactsFailure("DRAFT_FOREIGN");
+          if (draft.inFlight) throw new FactsFailure("DRAFT_IN_FLIGHT");
+          draft.inFlight = true;
+          confirming = draft;
           const version = generation;
-          const check = () => { guard(ctx); if (version !== generation || draft.expires <= Date.now()) throw new Error("expired draft"); };
+          const check = () => {
+            guard(ctx);
+            prune();
+            if (pending.get(params.draft_id) !== draft) throw draftFailure(params.draft_id, ctx);
+            if (version !== generation) {
+              retire(params.draft_id, draft, generationReason);
+              throw new FactsFailure(generationReason);
+            }
+          };
           const result = await request("/facts/confirm", { draft_id: params.draft_id, confirmation: {
             by: "owner", at: new Date().toISOString(), session_ref: ctx.sessionKey + "#confirmation-" + globalThis.crypto.randomUUID(),
           } }, check);
           if (!result || result.draft_id !== params.draft_id || result.action !== draft.action) throw new FactsFailure("RESPONSE_SHAPE");
-          if (draft.action === "retract") { generation++; pending.clear(); }
-          return reply("Fact operation committed: " + draft.action + ". Curated files unchanged. Forget does not erase backups or prior chat copies.");
+          retire(params.draft_id, draft, "DRAFT_CONSUMED");
+          if (draft.action === "retract") {
+            generation++;
+            generationReason = "DRAFT_RESET";
+            for (const [id, old] of pending) retire(id, old, "DRAFT_RESET");
+          }
+          resultReply = reply("Fact operation committed: " + draft.action + ". Curated files unchanged. Forget does not erase backups or prior chat copies.");
         } catch (error) {
           diagnose(ctx, "confirm", error);
-          return reply(UNAVAILABLE + " Do not retry this confirmation; propose a new draft.");
+          resultReply = writeFailure(error, "confirm", !!confirming && pending.get(params.draft_id) === confirming && bound(confirming, ctx) && confirming.expires > Date.now());
         }
+        if (confirming) confirming.inFlight = false;
+        return resultReply;
       },
     }), { name: "memory_fact_confirm" });
   }
@@ -251,7 +355,7 @@ export function createFacts(api, config) {
       return renderCurrentState(block);
     } catch (error) {
       diagnose(ctx, stage, error);
-      return UNAVAILABLE;
+      return stage === "hook-current" ? hookFailure(error) : UNAVAILABLE;
     }
   }
   return {
@@ -262,7 +366,7 @@ export function createFacts(api, config) {
         return notice;
       } catch (error) {
         diagnose(ctx, "hook-current", error);
-        return UNAVAILABLE;
+        return hookFailure(error);
       }
     },
     async recall(ctx, params, fallback = () => reply(UNAVAILABLE)) {

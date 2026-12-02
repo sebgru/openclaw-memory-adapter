@@ -50,19 +50,19 @@ test("forget revokes held proposals from other sessions and clears pending draft
     const other = { ...ctx, sessionKey: "agent:main:dashboard:be7a4c2c-7c41-447c-8796-d3c656c08127" };
     await h.propose(other, { ...params, action: "forget" });
     assert.match((await h.confirm("retract", other)).content[0].text, /committed: retract/);
-    release(); assert.match((await old).content[0].text, /unavailable/);
+    release(); assert.equal((await old).details.code, "DRAFT_RESET");
     assert.match((await h.confirm("add")).content[0].text, /unavailable/);
     assert.equal(h.calls.filter((url) => url.endsWith("/facts/confirm")).length, 1);
   } finally { h.close(); }
 });
 
-test("concurrent confirmations consume locally once, even before backend responds", async () => {
+test("concurrent confirmations serialize locally before backend responds", async () => {
   const h = fixture();
   try {
     await h.propose(); let release;
     globalThis.fetch = async () => new Promise((resolve) => { release = () => resolve({ ok: true, json: async () => ({ draft_id: "d_one", action: "add" }) }); });
     const first = h.confirm("d_one");
-    assert.match((await h.confirm("d_one")).content[0].text, /unavailable/);
+    assert.equal((await h.confirm("d_one")).details.code, "DRAFT_IN_FLIGHT");
     release(); assert.match((await first).content[0].text, /committed/);
     h.hooks.before_reset({}, {});
   } finally { h.close(); }

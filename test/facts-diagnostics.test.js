@@ -9,7 +9,7 @@ const payload = { action: "add", subject: "person:owner", predicate: "pref.langu
 const response = (data) => ({ ok: true, json: async () => data });
 const resultText = (result) => result.content[0].text;
 function harness(options = {}) {
-  const tools = {}, logs = [], ctx = { ...owner, ...options.ctx };
+  const tools = {}, logs = [], debugLogs = [], ctx = { ...owner, ...options.ctx };
   const previousFetch = globalThis.fetch;
   globalThis.__factsTestCredential = "synthetic-private-credential";
   let calls = 0;
@@ -22,10 +22,10 @@ function harness(options = {}) {
     if (url.includes("/unified")) return response({ results: [], current_state: [{ state: "not_found" }] });
     return response({ state: "not_found" });
   };
-  const facts = createFacts({ logger: options.logger ?? { warn: (line) => logs.push(line) }, on() {},
+  const facts = createFacts({ logger: options.logger ?? { warn: (line) => logs.push(line), debug: (line) => debugLogs.push(line) }, on() {},
     registerTool(factory, meta) { tools[meta.name] = factory(ctx); } },
   { endpoint: "http://synthetic.test", facts: { enabled: true }, ...options.config });
-  return { facts, ctx, logs, calls: () => calls,
+  return { facts, ctx, logs, debugLogs, calls: () => calls,
     propose: (params = payload) => tools.memory_fact_propose.execute("call", params),
     confirm: (id = "synthetic-draft") => tools.memory_fact_confirm.execute("call", { draft_id: id }),
     close() { globalThis.fetch = previousFetch; delete globalThis.__factsTestCredential; } };
@@ -59,14 +59,15 @@ for (const [index, [reason, ctx]] of denials.entries()) {
   test(`guard reason ${reason} variant ${index} in all four stages`, async () => {
     const h = harness({ ctx });
     try {
-      assert.equal(await h.facts.current(h.ctx), UNAVAILABLE);
+      assert.equal(await h.facts.current(h.ctx), reason === "OWNER_FLAG_MISSING" ? undefined : UNAVAILABLE);
       assert.equal(resultText(await h.facts.recall(h.ctx, { query: "synthetic-query" })), UNAVAILABLE);
-      assert.equal(resultText(await h.propose()), UNAVAILABLE + " No draft is confirmable from this failed proposal.");
-      assert.equal(resultText(await h.confirm()), UNAVAILABLE + " Do not retry this confirmation; propose a new draft.");
-      for (const stage of ["hook-current", "tool-recall", "propose", "confirm"]) logged(h, stage, reason, 4);
+      assert.equal((await h.propose()).details.code, reason);
+      assert.equal((await h.confirm()).details.code, reason);
+      for (const stage of reason === "OWNER_FLAG_MISSING" ? ["tool-recall", "propose", "confirm"] : ["hook-current", "tool-recall", "propose", "confirm"]) logged(h, stage, reason, reason === "OWNER_FLAG_MISSING" ? 3 : 4);
+      if (reason === "OWNER_FLAG_MISSING") assert.match(h.debugLogs[0], /facts skipped stage=hook-current reason=OWNER_FLAG_MISSING/);
       assert.equal(h.calls(), 0);
-      assert.equal(h.facts.revalidateCurrent(h.ctx, "private notice"), UNAVAILABLE);
-      assert.equal(h.logs.length, 4); // revalidation shares the hook stage dedupe key
+      assert.equal(h.facts.revalidateCurrent(h.ctx, "private notice"), reason === "OWNER_FLAG_MISSING" ? undefined : UNAVAILABLE);
+      assert.equal(h.logs.length, reason === "OWNER_FLAG_MISSING" ? 3 : 4); // revalidation shares the hook stage dedupe key
     } finally { h.close(); }
   });
 }
@@ -127,22 +128,22 @@ test("recall logs request failures, malformed explicit state and implicit curren
   }
 });
 
-test("proposal and confirmation response validation, unknown errors, and consumed confirmations stay fail-closed", async () => {
+test("proposal and confirmation response validation and unsafe rules stay fail-closed", async () => {
   for (const stage of ["propose", "confirm"]) {
     const h = harness();
     try {
       if (stage === "confirm") assert.match(resultText(await h.propose()), /Save this private fact change/);
       globalThis.fetch = async () => response({ private: "never logged" });
-      assert.ok(resultText(await h[stage]()).startsWith(UNAVAILABLE));
+      assert.equal((await h[stage]()).details.code, "RESPONSE_SHAPE");
       logged(h, stage, "RESPONSE_SHAPE");
       if (stage === "confirm") {
-        assert.ok(resultText(await h.confirm()).startsWith(UNAVAILABLE));
-        logged(h, "confirm", "UNKNOWN", 2);
+        assert.equal((await h.confirm()).details.code, "RESPONSE_SHAPE");
+        logged(h, "confirm", "RESPONSE_SHAPE");
       }
     } finally { h.close(); }
   }
   const h = harness();
-  try { assert.ok(resultText(await h.propose({ ...payload, value: "password: synthetic" })).startsWith(UNAVAILABLE)); logged(h, "propose", "UNKNOWN"); }
+  try { assert.equal((await h.propose({ ...payload, value: "password: synthetic" })).details.code, "UNSAFE_CREDENTIAL"); logged(h, "propose", "UNSAFE_CREDENTIAL"); }
   finally { h.close(); }
 });
 
@@ -171,7 +172,7 @@ test("diagnostics contain only static codes, stages and boolean hints, never pri
     for (const value of privateValues) assert.ok(!output.includes(value));
     assert.ok(!output.includes("http")); assert.ok(!output.includes("Bearer"));
     assert.ok(!output.includes("person:owner")); assert.ok(!output.includes("agent:main:main"));
-    for (const stage of ["hook-current", "tool-recall", "propose", "confirm"]) logged(h, stage, "UNKNOWN", 4);
+    for (const stage of ["hook-current", "tool-recall", "propose", "confirm"]) logged(h, stage, stage === "confirm" ? "DRAFT_LOST" : "UNKNOWN", 4);
   } finally { h.close(); }
 });
 
@@ -179,7 +180,7 @@ test("dedupe expires after a minute, separates sessions and caps retention", asy
   const originalNow = Date.now;
   let now = originalNow();
   Date.now = () => now;
-  const h = harness({ ctx: { senderIsOwner: undefined } });
+  const h = harness({ ctx: { senderIsOwner: false } });
   try {
     await h.facts.current(h.ctx); await h.facts.current(h.ctx); assert.equal(h.logs.length, 1);
     now += 60000; await h.facts.current(h.ctx); assert.equal(h.logs.length, 2);
@@ -192,7 +193,7 @@ test("dedupe expires after a minute, separates sessions and caps retention", asy
 test("missing or throwing loggers cannot change fail-closed replies", async () => {
   for (const logger of [{}, { warn() { throw new Error("private logger failure"); } }]) {
     const h = harness({ ctx: { senderIsOwner: undefined }, logger });
-    try { assert.equal(await h.facts.current(h.ctx), UNAVAILABLE); assert.equal(resultText(await h.propose()), UNAVAILABLE + " No draft is confirmable from this failed proposal."); }
+    try { assert.equal(await h.facts.current(h.ctx), undefined); assert.equal((await h.propose()).details.code, "OWNER_FLAG_MISSING"); }
     finally { h.close(); }
   }
 });
@@ -200,8 +201,9 @@ test("missing or throwing loggers cannot change fail-closed replies", async () =
 test("public current cannot inject a stage or other values through extra arguments", async () => {
   const h = harness({ ctx: { senderIsOwner: undefined } });
   try {
-    assert.equal(await h.facts.current(h.ctx, "synthetic-private-stage"), UNAVAILABLE);
-    logged(h, "hook-current", "OWNER_FLAG_MISSING");
+    assert.equal(await h.facts.current(h.ctx, "synthetic-private-stage"), undefined);
+    assert.equal(h.logs.length, 0);
+    assert.match(h.debugLogs[0], /facts skipped stage=hook-current reason=OWNER_FLAG_MISSING/);
     assert.ok(!h.logs.join("").includes("synthetic-private-stage"));
   } finally { h.close(); }
 });

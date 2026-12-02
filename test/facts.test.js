@@ -51,7 +51,7 @@ test("proposal never saves; explicit id confirmation saves once without inbound 
     assert.equal(h.hooks.inbound_claim, undefined); assert.equal(h.hooks.message_sent, undefined);
     const id = await h.ready(); assert.equal(h.calls.length, 1);
     assert.match(text(await h.confirm(id)), /committed: add/);
-    assert.match(text(await h.confirm(id)), /unavailable/);
+    assert.equal((await h.confirm(id)).details.code, "DRAFT_CONSUMED");
     assert.equal(h.calls.length, 2);
     assert.equal(h.calls[0].body.origin.audience, "owner_private");
     assert.equal(h.calls[1].body.confirmation.by, "owner");
@@ -197,10 +197,10 @@ test("new proposal and lifecycle resets invalidate previous drafts", async () =>
     const h = harness();
     try {
       const old = await h.ready(); const id = await h.ready();
-      assert.match(text(await h.confirm(old)), /unavailable/);
-      h.hooks[hook]({}, h.ctx); assert.match(text(await h.confirm(id)), /unavailable/);
+      assert.equal((await h.confirm(old)).details.code, "DRAFT_SUPERSEDED");
+      h.hooks[hook]({}, h.ctx); assert.equal((await h.confirm(id)).details.code, "DRAFT_RESET");
       const next = await h.ready(); h.hooks[hook]({ sessionKey: h.ctx.sessionKey }, {});
-      assert.match(text(await h.confirm(next)), /unavailable/);
+      assert.equal((await h.confirm(next)).details.code, "DRAFT_RESET");
     } finally { h.close(); }
   }
 });
@@ -212,18 +212,18 @@ test("fresh TTL is at most five minutes, prune and request-time expiry deny", as
   try {
     Date.now = () => start; const id = await h.ready();
     Date.now = () => start + 300001;
-    assert.match(text(await h.confirm(id)), /unavailable/); assert.equal(h.calls.length, 1);
+    assert.equal((await h.confirm(id)).details.code, "DRAFT_EXPIRED"); assert.equal(h.calls.length, 1);
   } finally { Date.now = original; h.close(); }
   const h2 = harness({ fetch: async (url, init, body) => {
     if (url.includes("drafts")) return response({ ...body, draft_id: "expiring", expires_at: new Date(start + 1000).toISOString() });
     Date.now = () => start + 1001; return response({ draft_id: body.draft_id, action: "add" });
   } });
-  try { Date.now = () => start; const id = await h2.ready(); assert.match(text(await h2.confirm(id)), /unavailable/); } finally { Date.now = original; h2.close(); }
+  try { Date.now = () => start; const id = await h2.ready(); assert.equal((await h2.confirm(id)).details.code, "DRAFT_EXPIRED"); } finally { Date.now = original; h2.close(); }
 });
 
 test("unsafe fields and model origin injection are screened", async () => {
   for (const params of [{ ...value, predicate: "custom.test" }, { ...value, predicate: "body.weight" }, { ...value, value: "my password is unsafe" }, { ...value, value: "a".repeat(8001) }, { ...value, value: "pa\u200bssword" }]) {
-    const h = harness(); try { assert.match(text(await h.propose(params)), /unavailable/); assert.equal(h.calls.length, 0); } finally { h.close(); }
+    const h = harness(); try { assert.equal((await h.propose(params)).isError, true); assert.equal(h.calls.length, 0); } finally { h.close(); }
   }
   const h = harness(); try { await h.propose({ ...value, origin: { audience: "group" } }); assert.equal(h.calls[0].body.origin.audience, "owner_private"); } finally { h.close(); }
 });
@@ -277,7 +277,7 @@ test("in-flight proposal and confirmation cannot survive lifecycle reset", async
       globalThis.fetch = async (_url, init) => new Promise((resolve) => { release = () => resolve(response(operation === "proposal" ? { ...JSON.parse(init.body), draft_id: "late", expires_at: new Date(Date.now() + 60000).toISOString() } : { draft_id: id, action: "add" })); });
       const work = operation === "proposal" ? h.propose() : h.confirm(id);
       h.hooks.before_reset({}, h.ctx); release();
-      assert.match(text(await work), /unavailable/); assert.match(text(await h.confirm("late")), /unavailable/);
+      assert.equal((await work).details.code, "DRAFT_RESET"); assert.match(text(await h.confirm("late")), /unavailable/);
     } finally { h.close(); }
   }
 });
@@ -392,10 +392,13 @@ test("both recall paths deny non-owner, non-private, automation and non-root con
     try {
       assert.match(text(await h.tools.unified_memory_search.execute("call", { query: "language", fact_subject: "person:owner" })), /unavailable/);
       const result = await h.hooks.before_prompt_build({ prompt: "language?" }, h.ctx);
-      if (result) assert.match(result.prependContext, /Current facts unavailable/);
+      if (result) {
+        if (bad.senderIsOwner === undefined && Object.hasOwn(bad, "senderIsOwner")) assert.doesNotMatch(result.prependContext, /Current facts unavailable/);
+        else assert.match(result.prependContext, /Current facts unavailable/);
+      }
       assert.equal(h.calls.some(({ url }) => url.includes("/facts/") || url.includes("fact_subject=")), false);
       assert.ok(h.logs.length >= 1);
-      assert.ok(h.logs.every((line) => /^memory-adapter: facts unavailable stage=(?:tool-recall|hook-current) reason=[A-Z_]+ hints=/.test(line)));
+      assert.ok(h.logs.every((line) => /^memory-adapter: facts (?:unavailable|skipped) stage=(?:tool-recall|hook-current) reason=[A-Z_]+ hints=/.test(line)));
     } finally { h.close(); }
   }
 });

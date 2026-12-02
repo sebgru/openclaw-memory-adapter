@@ -584,8 +584,11 @@ credential logging is used. Requests reject redirects and credential-bearing URL
    an edit requires a new proposal. The adapter binds the id to host session,
    incarnation and sender (requester profile is optional metadata), with a TTL of at most **five minutes**
    (or the backend's earlier expiry). Foreign, replayed or expired drafts are denied.
-   Consumption happens before network I/O: an uncertain result must not be retried;
-   check backend state and propose anew.
+   Confirmations serialize per draft; the draft is consumed only after a validated
+   successful backend response. Backend/transient failures retain it until expiry,
+   so retry the **same draft id**, not a new proposal. An uncertain response is not
+   proof of a save; the backend may already have consumed the draft. Check backend
+   state if a retry reports it missing/expired; never assume that means no save.
 3. End, replace, retract and forget use the same proposal/confirmation pattern.
    Forget maps to backend retract. Successful retraction clears pending drafts and
    in-flight authority. Session lifecycle/reset invalidates drafts; restart loses
@@ -660,7 +663,9 @@ All checks run before requests and after awaits; failures mean unavailable, not
 absence. Restricted current-state redaction is unchanged.
 
 **Inspected-host limitation:** both native and harness `before_prompt_build`
-contexts omit `senderIsOwner`. Automatic hook facts therefore fail closed. The
+contexts omit `senderIsOwner`. Automatic hook facts therefore fail closed, skip
+without a prompt notice, and log `OWNER_FLAG_MISSING` only at debug level. Explicit
+fact reads and writes still report the authorization failure. The
 host tool factory (including local Claude MCP) does supply the computed owner
 flag, so `unified_memory_search` is the safest working recall source for Telegram
 owner direct and authenticated dashboard private roots after install + enable.
@@ -692,7 +697,8 @@ read-back; do not confuse log redaction with history deletion.
 
 ### Privacy-safe fact diagnostics (1.13.0)
 
-Failed fact operations emit a plugin `warn` line with this exact format:
+Failed fact operations emit a plugin `warn` line with this format (except a
+missing hook owner flag, which emits `facts skipped` at `debug` level):
 
 ```text
 memory-adapter: facts unavailable stage=<stage> reason=<code> hints=<JSON object of presence booleans>
@@ -706,8 +712,26 @@ uses `hook-current`. Codes are `DISABLED`, `OWNER_FLAG_MISSING`, `OWNER_FALSE`,
 `SECRET_UNPREPARED`, `INVALID_ENDPOINT`, `HTTP_<status>` (numeric 100–599),
 `TIMEOUT`, `STATE_SHAPE`, `RESPONSE_SHAPE` and `UNKNOWN`. Missing audience
 validators and rejected audience-currency assertions both use `AUDIENCE_STALE`.
-Unclassified failures, including draft screening/scope/expiry failures, use
-`UNKNOWN`; caught error text is never logged.
+Draft failures use `DRAFT_EXPIRED`, `DRAFT_SUPERSEDED`, `DRAFT_LOST`, `DRAFT_RESET`,
+`DRAFT_CONSUMED`, `DRAFT_FOREIGN` or `DRAFT_IN_FLIGHT`. Unsafe-content rules use
+`UNSAFE_PREDICATE`, `UNSAFE_SIZE`, `UNSAFE_CREDENTIAL` or `UNSAFE_TRANSIENT_HEALTH`.
+Unclassified failures use `UNKNOWN`; caught error text is never logged.
+
+Propose/confirm errors return `isError: true`, a plain-language explanation and a
+machine-readable `details.code`, instead of the generic recall-unavailable notice.
+Unsafe-content messages name the rule, never the rejected value. Device descriptions
+may mention glucose monitoring; other health/readings and dosage screening remains.
+HTTP 400 results expose only reviewed value-free validation reasons and field names;
+raw response/error bodies are never echoed. The current backend returns only
+`invalid or expired fact capture`, so known object-value and spouse/child privacy
+mistakes receive explicitly labelled **local schema hints**, not invented backend
+details. Other backend failures still show HTTP status/transport reason.
+
+A bounded set of 256 process-local tombstones distinguishes expired, superseded,
+reset and consumed drafts without retaining fact values. Unknown ids (including
+ids lost on restart or evicted tombstones) are reported as locally unavailable,
+with restart described as a possibility, not a proven cause. Session/sender binding,
+owner consent requirements and authorization checks are unchanged.
 
 The JSON object contains only these fixed keys, in this order: `senderIsOwner`,
 `memoryAudience`, `assertMemoryAudienceCurrent`, `assertInvocationCurrent`,
