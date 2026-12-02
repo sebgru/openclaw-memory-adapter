@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.15.2
 
 - Return actionable, coded fact proposal/confirmation errors for expiry, supersession, lost/reset drafts, unsafe-content rules and backend validation. Rejected values and arbitrary backend bodies are never echoed; generic backend validation receives labelled local schema hints.
 - Retain drafts after backend/transient confirmation errors for same-id retries until expiry, while serializing concurrent confirms and consuming only validated successful responses. Uncertain outcomes are never acknowledged as saves.
