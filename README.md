@@ -594,6 +594,21 @@ credential logging is used. Requests reject redirects and credential-bearing URL
    in-flight authority. Session lifecycle/reset invalidates drafts; restart loses
    volatile state. Curated-file mirrors require separate reviewed diffs. Forget
    purges the store value, not prior chats/tool histories, external caches or backups.
+4. **Attest** attaches document evidence to one existing fact without changing it
+   (backend support: openclaw-memory #66/#67). Pass `action: "attest"`, exactly one
+   `target_fact_ids` entry (the slot's current fact id), the unchanged value and
+   `evidence: [{kind: "document", ref, evidence_date?}]` (1–20 items). Refs are
+   documents-root relative POSIX paths, passed through unchanged (never rewritten);
+   absolute, `~`, drive-letter, URL, backslash, empty/`.`/`..` segment and control
+   characters are rejected locally. `evidence` is refused on every other action.
+   The adapter reads `GET /facts/current` first, requires the current open-ended
+   owner-stated fact to be the target and the proposed value to match it, and copies
+   `value`/`value_type`/`unit`/`valid_from`/`privacy_class` from it. The read-back
+   shows the fact id, the unchanged value and the new document file names/refs
+   returned by the backend. Confirmation must return the same `fact_id`. The
+   one-pending-draft rule and the five-minute confirm window are unchanged. Refs
+   use a path-aware credential screen (credential patterns on the whole ref, the
+   opaque-run heuristic per path word); every other field keeps the full screen.
 
 **Authorization and channel scope:** both tools always require the host-computed
 `senderIsOwner === true`, a nonempty session incarnation (`sessionId`), and a

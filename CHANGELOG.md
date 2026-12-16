@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add the `attest` fact action: attach document `evidence[]` (`kind: document`, documents-root relative `ref`, optional `evidence_date`) to exactly one current owner-stated fact. The read-back fields are copied from `GET /facts/current`, the read-back shows the fact id, unchanged value and new document file names, and confirmation must return the same fact id. `evidence` is rejected on other actions. Requires openclaw-memory #66/#67.
+- Document refs use a path-aware credential screen (whole-ref credential patterns, per-word opaque-run check); all other fields keep the full screen.
+
 ## 1.15.2
 
 - Return actionable, coded fact proposal/confirmation errors for expiry, supersession, lost/reset drafts, unsafe-content rules and backend validation. Rejected values and arbitrary backend bodies are never echoed; generic backend validation receives labelled local schema hints.
