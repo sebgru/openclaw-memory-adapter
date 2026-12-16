@@ -6,7 +6,7 @@ const REGISTRY = ["person.age_stated", "pref.language", "pref.timezone", "identi
 export const DraftParameters = {
   type: "object", additionalProperties: false,
   properties: {
-    action: { type: "string", enum: ["add", "replace", "end", "retract", "forget"] },
+    action: { type: "string", enum: ["add", "replace", "end", "retract", "forget", "attest"] },
     subject: { type: "string", pattern: "^[a-z]+:[a-zA-Z0-9_-]+$" },
     predicate: { type: "string", enum: REGISTRY },
     value: {}, value_type: { type: "string", enum: ["string", "date", "quantity", "address", "entity_ref", "structured"] },
@@ -14,19 +14,61 @@ export const DraftParameters = {
     valid_to: { type: ["string", "null"] }, item_key: { type: ["string", "null"] },
     privacy_class: { type: "string", enum: ["shareable", "personal", "family", "identity", "health", "financial", "employment", "restricted"] },
     target_fact_ids: { type: "array", items: { type: "string" } },
+    // Only for attest: documents-root relative refs, passed through unchanged.
+    evidence: { type: "array", minItems: 1, maxItems: 20, items: { type: "object", additionalProperties: false,
+      properties: { kind: { type: "string", enum: ["document"] }, ref: { type: "string", minLength: 1, maxLength: 512 },
+        evidence_date: { type: ["string", "null"] } }, required: ["kind", "ref"] } },
   },
   required: ["action", "subject", "predicate", "value", "value_type", "unit", "valid_from", "privacy_class"],
 };
+const CREDENTIAL = /password|passphrase|secret|token|api.?key|credential|парол|секрет|passwort|kennwort|\bpin\b|\botp\b|\bcvv\b|\biban\b|[a-f0-9]{32}/iu;
+const OPAQUE = /[A-Za-z0-9+/]{40}/u;
+const screenText = (value) => JSON.stringify(value).normalize("NFKC").replace(/\p{Cf}/gu, "");
+// Mirrors the backend's documents-root relative POSIX shape; refs are never rewritten.
+export function documentRef(ref) {
+  return typeof ref === "string" && ref.length >= 1 && ref.length <= 512 && ref === ref.trim() &&
+    !/^[/~]|^[A-Za-z]:|^[A-Za-z][A-Za-z0-9+.-]*:\/\/|\\|[\p{Cc}\p{Cf}]/u.test(ref) &&
+    ref.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+function attestShape(params) {
+  if (params.action !== "attest") {
+    if (params.evidence !== undefined) throw new FactsFailure("EVIDENCE_NOT_ALLOWED");
+    return;
+  }
+  const ids = params.target_fact_ids;
+  if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== "string" || !ids[0]) throw new FactsFailure("ATTEST_TARGET");
+  if (params.valid_to !== undefined && params.valid_to !== null) throw new FactsFailure("ATTEST_LIFECYCLE");
+  const items = params.evidence;
+  if (!Array.isArray(items) || !items.length || items.length > 20 || !items.every((item) => item && typeof item === "object" &&
+      !Array.isArray(item) && item.kind === "document" && documentRef(item.ref) &&
+      Object.keys(item).every((key) => ["kind", "ref", "evidence_date"].includes(key)) &&
+      (item.evidence_date === undefined || item.evidence_date === null || typeof item.evidence_date === "string" && Number.isFinite(Date.parse(item.evidence_date))))) {
+    throw new FactsFailure("ATTEST_EVIDENCE");
+  }
+}
 function safeDraft(params) {
-  const text = JSON.stringify(params).normalize("NFKC").replace(/\p{Cf}/gu, "");
+  attestShape(params);
+  // Shape-valid document refs get a path-aware screen: credential patterns on the
+  // whole ref, the opaque-run heuristic per path word (as in the backend).
+  const refs = params.action === "attest" ? params.evidence.map((item) => item.ref) : [];
+  const rest = refs.length ? { ...params, evidence: params.evidence.map((item) => ({ ...item, ref: "" })) } : params;
+  const text = screenText(rest);
   // Defense in depth, not a substitute for the agent's semantic screening.
   if (!REGISTRY.includes(params.predicate)) throw new FactsFailure("UNSAFE_PREDICATE");
-  if (text.length > 8000) throw new FactsFailure("UNSAFE_SIZE");
-  if (/password|passphrase|secret|token|api.?key|credential|парол|секрет|passwort|kennwort|\bpin\b|\botp\b|\bcvv\b|\biban\b|[a-f0-9]{32}|[A-Za-z0-9+/]{40}/iu.test(text)) throw new FactsFailure("UNSAFE_CREDENTIAL");
+  if (screenText(params).length > 8000) throw new FactsFailure("UNSAFE_SIZE");
+  if (CREDENTIAL.test(text) || OPAQUE.test(text)) throw new FactsFailure("UNSAFE_CREDENTIAL");
+  for (const ref of refs) {
+    const normalized = ref.normalize("NFKC");
+    if (CREDENTIAL.test(normalized) || normalized.split(/[\s./]+/u).some((word) => OPAQUE.test(word))) throw new FactsFailure("UNSAFE_CREDENTIAL");
+  }
   // Device descriptions may name glucose monitoring; readings remain out of scope.
-  if (/symptom|dosage/iu.test(text) || params.predicate !== "health.device" && /glucose/iu.test(text)) throw new FactsFailure("UNSAFE_TRANSIENT_HEALTH");
+  const health = screenText(params);
+  if (/symptom|dosage/iu.test(health) || params.predicate !== "health.device" && /glucose/iu.test(health)) throw new FactsFailure("UNSAFE_TRANSIENT_HEALTH");
   return Object.fromEntries(Object.entries(params).filter(([key]) => Object.hasOwn(DraftParameters.properties, key)));
 }
+const ATTEST_COPIED = ["value", "value_type", "unit", "valid_from", "privacy_class"];
+const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const fileName = (ref) => ref.slice(ref.lastIndexOf("/") + 1);
 export function renderCurrentState(block, restricted = false) {
   if (!Array.isArray(block) || !block.length) return UNAVAILABLE;
   const redact = (value) => {
@@ -67,6 +109,9 @@ function validationDetail(data, body = {}) {
     if (/^person:(?:spouse|child)/u.test(body.subject) && !["family", "restricted"].includes(body.privacy_class)) {
       return { field: "privacy_class", reason, hint: "privacy_class must be family (or restricted) for spouse/child subjects" };
     }
+    if (body.action === "attest") {
+      return { field: "target_fact_ids/evidence", reason, hint: "attest needs the current owner-stated target with an unchanged read-back, and new document refs present in the documents index (at most 20 per fact)" };
+    }
     return { reason };
   }
   return { reason: "backend did not provide a recognized value-free validation reason" };
@@ -83,6 +128,12 @@ const WRITE_MESSAGES = {
   UNSAFE_SIZE: "Draft rejected by unsafe-content rule: maximum draft size (8000 characters).",
   UNSAFE_CREDENTIAL: "Draft rejected by unsafe-content rule: credential-like content.",
   UNSAFE_TRANSIENT_HEALTH: "Draft rejected by unsafe-content rule: transient health/readings or dosage content.",
+  EVIDENCE_NOT_ALLOWED: "Draft rejected: evidence is only accepted for attest.",
+  ATTEST_TARGET: "Draft rejected: attest requires exactly one target fact id (the slot's current fact).",
+  ATTEST_LIFECYCLE: "Draft rejected: attest cannot set valid_to.",
+  ATTEST_EVIDENCE: "Draft rejected: attest requires 1-20 evidence items {kind: document, ref, evidence_date?} with documents-root relative POSIX refs (no leading / or ~, drive letter, URL, backslash, empty/./.. segment, surrounding whitespace or control characters; max 512 characters).",
+  ATTEST_TARGET_NOT_CURRENT: "Draft rejected: the target fact id is not the current open-ended owner-stated fact of this slot. Check current facts and propose again.",
+  ATTEST_TARGET_MISMATCH: "Draft rejected: the proposed value differs from the target fact's current value. Attest never changes a value; use replace for a new value.",
 };
 function writeFailure(error, stage, retryable) {
   const code = error instanceof FactsFailure ? error.reason : "UNKNOWN";
@@ -243,7 +294,7 @@ export function createFacts(api, config) {
     api.on("before_reset", reset);
     api.registerTool((ctx) => ({
       name: "memory_fact_propose", label: "Propose private fact change",
-      description: "Propose a fact when the owner says remember this, or suggest one yourself. Semantically reject secrets and transient health/dose state; weight stays in the food log. Creates a draft, NEVER saves. Show the returned question to the owner and WAIT for their affirmative response in a later turn before calling memory_fact_confirm with this draft id. End, retract and forget also require proposal and confirmation.",
+      description: "Propose a fact when the owner says remember this, or suggest one yourself. Semantically reject secrets and transient health/dose state; weight stays in the food log. Creates a draft, NEVER saves. Show the returned question to the owner and WAIT for their affirmative response in a later turn before calling memory_fact_confirm with this draft id. End, retract and forget also require proposal and confirmation. Attest attaches document evidence to one existing current fact without changing it: pass exactly one target_fact_ids entry (the slot's current fact id), the unchanged value, and evidence [{kind:'document', ref, evidence_date?}] with documents-root relative refs; the adapter copies value_type/unit/valid_from/privacy_class from current facts. Evidence is only accepted for attest.",
       parameters: DraftParameters,
       execute: async (_id, params) => {
         prune();
@@ -256,12 +307,41 @@ export function createFacts(api, config) {
           const version = ++generation;
           generationReason = "DRAFT_SUPERSEDED";
           const check = () => { guard(ctx); if (version !== generation) throw new FactsFailure(generationReason); };
+          let attested;
+          if (payload.action === "attest") {
+            // The read-back fields come from the backend's current fact, never from the model.
+            const query = new URLSearchParams({ subject: payload.subject, predicate: payload.predicate });
+            if (payload.item_key) query.set("item_key", payload.item_key);
+            const slot = await request("/facts/current?" + query, undefined, check);
+            attested = slot?.current;
+            if (!attested || typeof attested !== "object" || attested.fact_id !== payload.target_fact_ids[0] ||
+                attested.valid_to != null || attested.status !== undefined && attested.status !== "current" ||
+                attested.source_class !== undefined && attested.source_class !== "owner_stated") throw new FactsFailure("ATTEST_TARGET_NOT_CURRENT");
+            if (!sameValue(attested.value, payload.value)) throw new FactsFailure("ATTEST_TARGET_MISMATCH");
+            for (const key of ATTEST_COPIED) payload[key] = attested[key] ?? null;
+          }
           const draft = await request("/facts/drafts", { ...payload, origin: {
             session_ref: ctx.sessionKey + "#proposal-" + globalThis.crypto.randomUUID(), audience: "owner_private",
           } }, check);
           if (!draft || draft.action !== payload.action || draft.subject !== payload.subject || draft.predicate !== payload.predicate ||
               JSON.stringify(draft.value) !== JSON.stringify(payload.value) || typeof draft.draft_id !== "string" || !draft.draft_id ||
               !Number.isFinite(Date.parse(draft.expires_at)) || Date.parse(draft.expires_at) <= Date.now() || pending.has(draft.draft_id)) throw new FactsFailure("RESPONSE_SHAPE");
+          if (attested) {
+            const sent = new Set(payload.evidence.map((item) => item.ref));
+            if (!sameValue(draft.target_fact_ids, payload.target_fact_ids) || !Array.isArray(draft.evidence) || !draft.evidence.length ||
+                !draft.evidence.every((item) => item?.kind === "document" && sent.has(item.ref))) throw new FactsFailure("RESPONSE_SHAPE");
+            check();
+            const readback = "Attach document evidence to this private fact? " + JSON.stringify({
+              draft_id: draft.draft_id, action: "attest", fact_id: attested.fact_id, subject: draft.subject, predicate: draft.predicate,
+              unchanged_value: attested.value, value_type: attested.value_type, unit: attested.unit ?? null,
+              valid_from: attested.valid_from ?? null, privacy_class: attested.privacy_class,
+              new_documents: draft.evidence.map((item) => ({ file: fileName(item.ref), ref: item.ref, evidence_date: item.evidence_date ?? null })),
+            }) + " Fact id, value and validity stay unchanged; only these document refs are appended. Reply yes to confirm within five minutes.";
+            pending.set(draft.draft_id, { action: draft.action, target: attested.fact_id, session: ctx.sessionKey, incarnation: ctx.sessionId,
+              identityKind: identity(ctx)[0], identityId: identity(ctx)[1],
+              expires: Math.min(Date.parse(draft.expires_at), Date.now() + 300000) });
+            return reply(readback);
+          }
           const ids = [...(draft.will_supersede ?? []), ...(draft.target_fact_ids ?? [])];
           let targets = [];
           if (ids.length) {
@@ -320,13 +400,18 @@ export function createFacts(api, config) {
             by: "owner", at: new Date().toISOString(), session_ref: ctx.sessionKey + "#confirmation-" + globalThis.crypto.randomUUID(),
           } }, check);
           if (!result || result.draft_id !== params.draft_id || result.action !== draft.action) throw new FactsFailure("RESPONSE_SHAPE");
+          // Attest must update the same fact row; any other identity is not a verified attest.
+          if (draft.action === "attest" && (!Array.isArray(result.facts) || result.facts.length !== 1 ||
+              result.facts[0]?.fact_id !== draft.target)) throw new FactsFailure("RESPONSE_SHAPE");
           retire(params.draft_id, draft, "DRAFT_CONSUMED");
           if (draft.action === "retract") {
             generation++;
             generationReason = "DRAFT_RESET";
             for (const [id, old] of pending) retire(id, old, "DRAFT_RESET");
           }
-          resultReply = reply("Fact operation committed: " + draft.action + ". Curated files unchanged. Forget does not erase backups or prior chat copies.");
+          resultReply = reply(draft.action === "attest"
+            ? "Fact operation committed: attest. Fact " + draft.target + " kept its id and value; document evidence appended. Curated files unchanged."
+            : "Fact operation committed: " + draft.action + ". Curated files unchanged. Forget does not erase backups or prior chat copies.");
         } catch (error) {
           diagnose(ctx, "confirm", error);
           resultReply = writeFailure(error, "confirm", !!confirming && pending.get(params.draft_id) === confirming && bound(confirming, ctx) && confirming.expires > Date.now());

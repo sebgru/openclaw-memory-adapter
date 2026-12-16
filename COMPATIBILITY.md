@@ -167,6 +167,8 @@ replays, expired and foreign ids fail locally. Backend session references use
 separate random proposal/confirmation operation ids (agent assertions, not native
 message ids). Confirmation consumes before request; uncertain outcomes require a
 new draft, never a retry. End/retract/forget are drafts, not direct writes.
+Attest (document evidence on one current fact) needs the openclaw-memory
+`attest` action from PRs #66/#67; older backends reject it as invalid capture.
 
 Backend: memory-sebg v1.24.0 `/facts/drafts`, `/facts/confirm`, `/facts/current`
 and authenticated `/unified/search` explicit `fact_subject`/`fact_predicate`.
