@@ -4,8 +4,8 @@
 set -euo pipefail
 
 # ── System packages ───────────────────────────────────────────────────────────
-echo "→ Installing system packages (vim, jq)…"
-sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends vim jq
+echo "→ Installing system packages (vim, jq, ripgrep)…"
+sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends vim jq ripgrep
 
 # ── Node dev tools ────────────────────────────────────────────────────────────
 # Install the same tools used by CI so local and CI environments match.
