@@ -87,9 +87,11 @@ test("filterPayloadForAudience: group keeps only group/channel archive rows", ()
 
 test("filterPayloadForAudience: alternate provenance is limited to group sessions", () => {
   const item = row(GROUP_ROW.path, "archive", {
+    provenance: { source: "archive", path: DIRECT_ROW.path },
     alternate_provenance: [{ path: "sessions/x/agent:main:telegram:direct:u1-1.md" }, { path: "sessions/x/agent:main:discord:channel:c1-1.md" }, null],
   });
   const [kept] = filterPayloadForAudience({ results: [item] }, "group").results;
+  assert.equal(kept.provenance, undefined);
   assert.deepEqual(kept.alternate_provenance, [{ path: "sessions/x/agent:main:discord:channel:c1-1.md" }]);
 });
 
@@ -131,7 +133,7 @@ function harness(config = {}, toolCtx = {}) {
   let tool;
   plugin.register({
     pluginConfig: { endpoint: "http://memory.test", ...config },
-    logger: { warn: () => {}, debug: () => {} },
+    logger: { warn: () => { }, debug: () => { } },
     on: (name, handler) => { if (name === "before_prompt_build") beforePrompt = handler; },
     registerTool: (factory, meta) => { if (meta?.name === "unified_memory_search") tool = factory(toolCtx); },
   });
@@ -150,6 +152,18 @@ async function withFetch(payload, run) {
 
 const PRIVATE_CTX = { agentId: "main", trigger: "user", sessionKey: "agent:main:telegram:direct:u1", chatType: "direct" };
 const GROUP_CTX = { agentId: "main", trigger: "user", sessionKey: "agent:main:telegram:group:g1", chatType: "group" };
+
+test("group prompt and tool output omit private primary provenance", async () => {
+  const item = row(GROUP_ROW.path, "archive", { provenance: { source: "archive", path: DIRECT_ROW.path } });
+  await withFetch({ results: [item] }, async () => {
+    const prompt = await harness().beforePrompt({ prompt: "question" }, GROUP_CTX);
+    const tool = await harness({}, GROUP_CTX).tool.execute("c1", { query: "question" });
+    assert.doesNotMatch(prompt.prependContext, /direct:u1/);
+    assert.doesNotMatch(JSON.stringify(tool), /direct:u1/);
+    assert.match(prompt.prependContext, /telegram:group:g1/);
+    assert.match(tool.content[0].text, /telegram:group:g1/);
+  });
+});
 
 test("prompt hook: private context sends audience=private on every request and keeps all rows", async () => {
   await withFetch(MIXED, async (requests) => {
@@ -225,7 +239,7 @@ test("native routing: group contexts never reach native memory, private contexts
   globalThis.__nativeMemoryHost = {
     getActiveMemoryProvider: async () => {
       nativeCalls += 1;
-      return { provider: { capabilities: { sources: ["memory"] }, search: async () => ({ hits: [], coverage: "complete" }), close: async () => {} } };
+      return { provider: { capabilities: { sources: ["memory"] }, search: async () => ({ hits: [], coverage: "complete" }), close: async () => { } } };
     },
   };
   try {

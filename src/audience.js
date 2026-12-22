@@ -38,8 +38,10 @@ export function filterPayloadForAudience(payload, audience) {
   if (audience !== "group") return payload;
   const rows = Array.isArray(payload) ? payload : payload?.results;
   const kept = (Array.isArray(rows) ? rows : []).filter(groupAllowed).map((item) => {
-    if (!Array.isArray(item.alternate_provenance)) return item;
-    return { ...item, alternate_provenance: item.alternate_provenance.filter((entry) => isGroupSessionPath(entry?.path)) };
+    const safe = { ...item };
+    delete safe.provenance;
+    if (!Array.isArray(item.alternate_provenance)) return safe;
+    return { ...safe, alternate_provenance: item.alternate_provenance.filter((entry) => isGroupSessionPath(entry?.path)) };
   });
   return Array.isArray(payload) ? kept : { ...payload, results: kept };
 }
