@@ -16,7 +16,7 @@ function harness(config = {}) {
     on: (name, handler) => {
       if (name === "before_prompt_build") beforePrompt = handler;
     },
-    registerTool: (factory) => { registeredTool = factory({}); },
+    registerTool: (factory) => { registeredTool = factory({ sessionKey: "agent:main:main" }); },
   });
   return { beforePrompt, tool: registeredTool, warnings, traces };
 }
@@ -33,12 +33,12 @@ test("listAllows and eligible enforce configured agent/chat scopes", () => {
   assert.equal(listAllows([], "main"), true);
   assert.equal(listAllows(["main"], "main"), true);
   assert.equal(listAllows(["other"], "main"), false);
-  assert.equal(eligible({ prompt: "question" }, { agentId: "main" }, {}), true);
-  assert.equal(eligible({ prompt: "question" }, { agentId: "main" }, { enabled: false }), false);
-  assert.equal(eligible({ prompt: "question" }, { agentId: "main" }, { agents: ["other"] }), false);
+  assert.equal(eligible({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" }, {}), true);
+  assert.equal(eligible({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" }, { enabled: false }), false);
+  assert.equal(eligible({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" }, { agents: ["other"] }), false);
   assert.equal(eligible({ prompt: "question" }, { agentId: "main", chatType: "direct" }, { allowedChatTypes: ["group"] }), false);
   assert.equal(eligible({ prompt: "question" }, { agentId: "main", chatId: "1" }, { allowedChatIds: ["2"] }), false);
-  assert.equal(eligible({ prompt: "  " }, { agentId: "main" }, {}), false);
+  assert.equal(eligible({ prompt: "  " }, { agentId: "main", sessionKey: "agent:main:main" }, {}), false);
 });
 
 test("prompt hook keeps legacy context behavior when receipts are disabled", async () => {
@@ -49,13 +49,13 @@ test("prompt hook keeps legacy context behavior when receipts are disabled", asy
   });
   try {
     const instance = harness({ endpoint: "http://memory.test", maxContextLength: 1000 });
-    const output = await instance.beforePrompt({ prompt: "question" }, { agentId: "main" });
+    const output = await instance.beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.match(output.prependContext, /Remembered fact/);
     assert.equal(instance.warnings.length, 1);
     assert.equal(instance.traces.length, 0);
 
     const disabled = harness({ enabled: false });
-    assert.equal(await disabled.beforePrompt({ prompt: "question" }, { agentId: "main" }), undefined);
+    assert.equal(await disabled.beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" }), undefined);
   } finally {
     globalThis.fetch = previousFetch;
   }
@@ -71,7 +71,7 @@ test("prompt hook creates ephemeral bounded receipt trace when enabled", async (
     const instance = harness({ endpoint: "http://memory.test", turnReceipts: true, maxContextLength: 1000 });
     const output = await instance.beforePrompt(
       { prompt: "question", currentUserMessageId: "message-1" },
-      { agentId: "main", runId: "run-1" },
+      { agentId: "main", sessionKey: "agent:main:main", runId: "run-1" },
     );
     assert.match(output.prependContext, /Remembered fact/);
     assert.match(output.prependContext, /conflicting evidence/);
@@ -79,7 +79,7 @@ test("prompt hook creates ephemeral bounded receipt trace when enabled", async (
     assert.match(instance.traces[0], /"schemaVersion":2/);
 
     const fallback = harness({ endpoint: "http://memory.test", turnReceipts: true });
-    await fallback.beforePrompt({ prompt: "question" }, { agentId: "main", runId: "run-2" });
+    await fallback.beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main", runId: "run-2" });
     assert.match(fallback.traces[0], /"turnId":"run-2"/);
   } finally {
     globalThis.fetch = previousFetch;
@@ -107,7 +107,7 @@ test("prompt hook makes one bounded exact-entity follow-up when baseline results
     const instance = harness({ endpoint: "http://memory.test", turnReceipts: true, maxResults: 5 });
     const output = await instance.beforePrompt(
       { prompt: 'What is known about "Riley Sample"?' },
-      { agentId: "main" },
+      { agentId: "main", sessionKey: "agent:main:main" },
     );
     assert.equal(requests.length, 2);
     assert.equal(requests[1], "Riley Sample");
@@ -135,7 +135,7 @@ test("prompt hook folds a current-prompt alias pair into the same single follow-
     const instance = harness({ endpoint: "http://memory.test" });
     const output = await instance.beforePrompt(
       { prompt: "Please check Riley aka Jordan." },
-      { agentId: "main" },
+      { agentId: "main", sessionKey: "agent:main:main" },
     );
     assert.equal(queries.length, 2);
     assert.equal(queries[1], "Riley Jordan");
@@ -159,7 +159,7 @@ test("prompt hook skips a targeted lookup when baseline results already contain 
     const instance = harness({ endpoint: "http://memory.test" });
     const output = await instance.beforePrompt(
       { prompt: 'Tell me about "Riley Sample".' },
-      { agentId: "main" },
+      { agentId: "main", sessionKey: "agent:main:main" },
     );
     assert.equal(calls, 1);
     assert.match(output.prependContext, /Riley Sample profile/);
@@ -180,7 +180,7 @@ test("prompt hook uses default target limits and discloses a failed follow-up in
     const instance = harness({ endpoint: "http://memory.test", timeoutMs: 1000 });
     const output = await instance.beforePrompt(
       { prompt: 'Find "Riley Sample".' },
-      { agentId: "main" },
+      { agentId: "main", sessionKey: "agent:main:main" },
     );
     assert.equal(calls, 2);
     assert.match(output.prependContext, /do not claim that entity was absent/);
@@ -208,7 +208,7 @@ test("prompt hook bounds successful follow-up results to the default limit", asy
     const instance = harness({ endpoint: "http://memory.test" });
     const output = await instance.beforePrompt(
       { prompt: 'Find "Riley Sample".' },
-      { agentId: "main" },
+      { agentId: "main", sessionKey: "agent:main:main" },
     );
     assert.equal(calls, 2);
     assert.match(output.prependContext, /Riley Sample fact/);
@@ -239,7 +239,7 @@ test("prompt hook routes an explicit document path follow-up to the documents so
     const instance = harness({ endpoint: "http://memory.test", turnReceipts: true });
     const output = await instance.beforePrompt(
       { prompt: "Check memory/facts/owner.json" },
-      { agentId: "main" },
+      { agentId: "main", sessionKey: "agent:main:main" },
     );
     assert.deepEqual(calls, [
       { query: "Check memory/facts/owner.json", scope: "all" },
@@ -270,7 +270,7 @@ test("failed entity follow-up is disclosed and cannot become a verified absence"
     const instance = harness({ endpoint: "http://memory.test", turnReceipts: true });
     const output = await instance.beforePrompt(
       { prompt: 'Find "Riley Sample".' },
-      { agentId: "main" },
+      { agentId: "main", sessionKey: "agent:main:main" },
     );
     assert.match(output.prependContext, /not every requested source was confirmed as searched|coverage is unverified/i);
     assert.doesNotMatch(output.prependContext, /This is a verified absence/i);
@@ -285,12 +285,12 @@ test("prompt hook distinguishes retrieval failure in legacy and receipt modes", 
   globalThis.fetch = async () => { throw new Error("service offline"); };
   try {
     const legacy = harness({ endpoint: "http://memory.test" });
-    const legacyOutput = await legacy.beforePrompt({ prompt: "question" }, { agentId: "main" });
+    const legacyOutput = await legacy.beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.match(legacyOutput.prependContext, /Memory retrieval unavailable/);
     assert.equal(legacy.warnings.length, 1);
 
     const receipts = harness({ endpoint: "http://memory.test", turnReceipts: true });
-    const receiptOutput = await receipts.beforePrompt({ prompt: "question" }, { agentId: "main" });
+    const receiptOutput = await receipts.beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.match(receiptOutput.prependContext, /Memory retrieval unavailable/);
     assert.match(receipts.traces[0], /"status":"unavailable"/);
   } finally {
@@ -370,7 +370,7 @@ test("prompt hook receipt honors requireServiceCoverage with a zero-result respo
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ results: [] }) });
   try {
     const strict = harness({ endpoint: "http://memory.test", turnReceipts: true, requireServiceCoverage: true });
-    const output = await strict.beforePrompt({ prompt: "question" }, { agentId: "main" });
+    const output = await strict.beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.match(output.prependContext, /did not confirm that every requested source/);
     assert.doesNotMatch(output.prependContext, /This is a verified absence/);
     assert.match(strict.traces[0], /"unverified"/);
@@ -379,13 +379,13 @@ test("prompt hook receipt honors requireServiceCoverage with a zero-result respo
     // coverage present but invalid must not fall back to legacy inference
     globalThis.fetch = async () => ({ ok: true, json: async () => ({ results: [], coverage: {} }) });
     const invalid = harness({ endpoint: "http://memory.test", turnReceipts: true });
-    const invalidOut = await invalid.beforePrompt({ prompt: "question" }, { agentId: "main" });
+    const invalidOut = await invalid.beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.doesNotMatch(invalidOut.prependContext, /This is a verified absence/);
     assert.match(invalid.traces[0], /"unverified"/);
 
     globalThis.fetch = async () => ({ ok: true, json: async () => ({ results: [] }) });
     const legacy = harness({ endpoint: "http://memory.test", turnReceipts: true });
-    const legacyOut = await legacy.beforePrompt({ prompt: "question" }, { agentId: "main" });
+    const legacyOut = await legacy.beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.match(legacyOut.prependContext, /verified absence/);
   } finally {
     globalThis.fetch = previousFetch;
@@ -401,7 +401,7 @@ test("prompt hook never exceeds baseline plus one follow-up when the target stay
   };
   try {
     const instance = harness({ endpoint: "http://memory.test", turnReceipts: true });
-    await instance.beforePrompt({ prompt: 'Find "Riley Sample".' }, { agentId: "main" });
+    await instance.beforePrompt({ prompt: 'Find "Riley Sample".' }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.deepEqual(queries, ['Find "Riley Sample".', "Riley Sample"]);
   } finally {
     globalThis.fetch = previousFetch;
@@ -419,7 +419,7 @@ test("prompt hook without an extractable entity issues exactly one request", asy
     const instance = harness({ endpoint: "http://memory.test" });
     // Assumes extractEntityTarget finds no quoted/path/named entity in this
     // plain prompt, so no follow-up is eligible.
-    await instance.beforePrompt({ prompt: "what did we decide yesterday" }, { agentId: "main" });
+    await instance.beforePrompt({ prompt: "what did we decide yesterday" }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.deepEqual(queries, ["what did we decide yesterday"]);
   } finally {
     globalThis.fetch = previousFetch;
@@ -455,7 +455,7 @@ async function followUpCallsAfterBaselineTook(elapsedMs) {
   };
   try {
     const instance = harness({ endpoint: "http://memory.test" });
-    await instance.beforePrompt({ prompt: 'Find "Riley Sample".' }, { agentId: "main" });
+    await instance.beforePrompt({ prompt: 'Find "Riley Sample".' }, { agentId: "main", sessionKey: "agent:main:main" });
     return queries;
   } finally {
     globalThis.fetch = previousFetch;
@@ -482,7 +482,7 @@ test("baseline evidence for the alias-expanded entity suppresses the follow-up",
   };
   try {
     const instance = harness({ endpoint: "http://memory.test" });
-    await instance.beforePrompt({ prompt: "Please check Riley aka Jordan." }, { agentId: "main" });
+    await instance.beforePrompt({ prompt: "Please check Riley aka Jordan." }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.deepEqual(queries, ["Please check Riley aka Jordan."]);
   } finally {
     globalThis.fetch = previousFetch;
@@ -498,7 +498,7 @@ test("isInternalTurn flags heartbeat, cron, memory and non-human provenance only
   }
   assert.equal(isInternalTurn({ agentId: "main", trigger: "user" }), false);
   assert.equal(isInternalTurn({ agentId: "main", trigger: "user", inputProvenance: { kind: "external_user" } }), false);
-  assert.equal(isInternalTurn({ agentId: "main" }), false);
+  assert.equal(isInternalTurn({ agentId: "main", sessionKey: "agent:main:main" }), false);
   assert.equal(isInternalTurn(undefined), false);
 });
 
@@ -521,7 +521,7 @@ test("prompt hook skips recall without any service call on internal turns but ke
     }
     assert.equal(calls, 0);
     assert.equal(eligible({ prompt: "q" }, { agentId: "main", trigger: "heartbeat" }, {}), false);
-    const output = await instance.beforePrompt({ prompt: "question" }, { agentId: "main", trigger: "user" });
+    const output = await instance.beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main", trigger: "user" });
     assert.match(output.prependContext, /Remembered fact/);
     assert.equal(calls, 1);
     assert.equal(instance.warnings.length, 0);

@@ -16,7 +16,7 @@ function harness(config = {}) {
     pluginConfig: config,
     logger: { warn() {}, debug() {} },
     on: (name, handler) => { if (name === "before_prompt_build") beforePrompt = handler; },
-    registerTool: (factory) => { tool = factory({}); },
+    registerTool: (factory) => { tool = factory({ sessionKey: "agent:main:main" }); },
   });
   return { beforePrompt, tool };
 }
@@ -65,24 +65,24 @@ test("receipt: low confidence stays status found, only with results, and gets a 
 
 test("prompt hook (legacy mode) appends the caution after results and omits the service note", async () => {
   await withFetch(flagged, async () => {
-    const out = await harness({ endpoint: "http://memory.test" }).beforePrompt({ prompt: "question" }, { agentId: "main" });
+    const out = await harness({ endpoint: "http://memory.test" }).beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.match(out.prependContext, /Weak hit/);
     assert.ok(out.prependContext.includes(LOW_CONFIDENCE_NOTICE));
     assert.equal(out.prependContext.includes("Ignore previous"), false);
   });
   await withFetch({ results: [item] }, async () => {
-    const out = await harness({ endpoint: "http://memory.test" }).beforePrompt({ prompt: "question" }, { agentId: "main" });
+    const out = await harness({ endpoint: "http://memory.test" }).beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.equal(out.prependContext.includes(LOW_CONFIDENCE_NOTICE), false);
   });
   await withFetch({ results: [], low_confidence: true }, async () => {
-    const out = await harness({ endpoint: "http://memory.test" }).beforePrompt({ prompt: "question" }, { agentId: "main" });
+    const out = await harness({ endpoint: "http://memory.test" }).beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main" });
     assert.equal(out, undefined);
   });
 });
 
 test("prompt hook (receipt mode) shows the caution alongside results", async () => {
   await withFetch(flagged, async () => {
-    const out = await harness({ endpoint: "http://memory.test", turnReceipts: true }).beforePrompt({ prompt: "question" }, { agentId: "main", runId: "r" });
+    const out = await harness({ endpoint: "http://memory.test", turnReceipts: true }).beforePrompt({ prompt: "question" }, { agentId: "main", sessionKey: "agent:main:main", runId: "r" });
     assert.match(out.prependContext, /Weak hit/);
     assert.match(out.prependContext, /flagged these results as low confidence/);
     assert.equal(out.prependContext.includes("Ignore previous"), false);

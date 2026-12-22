@@ -415,7 +415,7 @@ function makeApi(config) {
             debug: (msg) => { handlers.debugLogs.push(msg); handlers.lastDebug = msg; },
         },
         on: (name, fn) => { handlers[name] = fn; },
-        registerTool: (factory, options) => { handlers.tool = typeof factory === "function" ? factory({ agentId: "a" }) : factory; handlers.toolOptions = options; },
+        registerTool: (factory, options) => { handlers.tool = typeof factory === "function" ? factory({ agentId: "a", sessionKey: "agent:main:main" }) : factory; handlers.toolOptions = options; },
     };
 }
 
@@ -425,7 +425,7 @@ function setup(config) {
     return api.handlers;
 }
 
-const CTX = { agentId: "a", chatType: "direct", chatId: "1" };
+const CTX = { agentId: "a", chatType: "direct", chatId: "1", sessionKey: "agent:main:main" };
 
 test("plugin declares and registers unified_memory_search as a callable tool", () => {
     const handlers = setup(ENDPOINT);

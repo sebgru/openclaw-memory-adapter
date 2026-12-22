@@ -41,7 +41,7 @@ async function withFetch(respond, run) {
 }
 
 const ok = (payload) => ({ ok: true, json: async () => payload });
-const user = { agentId: "main", trigger: "user" };
+const user = { agentId: "main", sessionKey: "agent:main:main", trigger: "user" };
 
 test("a triggered turn adds a parallel documents lookup next to the scope=all baseline", async () => {
   const started = [];

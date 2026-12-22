@@ -542,7 +542,7 @@ for (const mode of ["http", "timeout", "unknown", "json", "explicit-state", "imp
       assert.equal(fallbackCalls.length, 1);
       assert.equal(fallbackCalls[0], h.calls.at(-1));
       const query = new URL(fallbackCalls[0].url).searchParams;
-      assert.deepEqual(Object.fromEntries(query), { q: "question", limit: "1", scope: "main", profile: "tool" });
+      assert.deepEqual(Object.fromEntries(query), { q: "question", limit: "1", scope: "main", profile: "tool", audience: "private" });
       const reason = { http: "HTTP_503", timeout: "TIMEOUT", unknown: "UNKNOWN", json: "RESPONSE_SHAPE",
         "explicit-state": "STATE_SHAPE", "implicit-state": "STATE_SHAPE", "implicit-http": "HTTP_503", stale: "OWNER_FALSE", secret: "SECRET_UNPREPARED" }[mode];
       assert.equal(h.logs.length, 1);

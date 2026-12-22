@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.17.0
+
+- Add a per-turn **memory audience** (`private` / `group`) derived only from host context (`ctx.chatType`, `ctx.sessionKey`, `ctx.trigger`) and sent as `audience=` on every `/unified/search` request, in both the `before_prompt_build` injection and the `unified_memory_search` tool path (including the topic documents lane, entity follow-up and native-routing service lanes). Direct (`telegram:direct`, `dashboard`) and `agent:<id>:main` sessions are `private`; group, channel, cron/heartbeat/memory-trigger, subagent, missing or unparseable contexts are `group` (fail closed). Plugin config cannot override the derived audience.
+- Defence in depth: for a `group` audience the client keeps only archive rows from group/channel sessions and drops everything else (private transcripts, main memory, documents, mail), before `maxResults` is applied; alternate provenance is limited to group sessions. Native memory routing is refused for a group audience.
+- Facts recall and the private mail lane (already owner-private guarded) now send `audience=private` explicitly.
+- Requires openclaw-memory >= 1.45.0 for server-side enforcement. Older services ignore `audience`; the client-side filter still applies. **Rollout:** deploy the service first, then this adapter, then set the service's `AUDIENCE_DEFAULT=group`.
+- Behaviour change: contexts without a recognised private `sessionKey` (for example subagents and cron) now receive group-only memory.
+
 ## 1.16.0
 
 - Add the `attest` fact action: attach document `evidence[]` (`kind: document`, documents-root relative `ref`, optional `evidence_date`) to exactly one current owner-stated fact. The read-back fields are copied from `GET /facts/current`, the read-back shows the fact id, unchanged value and new document file names, and confirmation must return the same fact id. `evidence` is rejected on other actions. Requires openclaw-memory #66/#67.

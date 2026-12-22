@@ -49,6 +49,17 @@ What this plugin is for, and what every change must preserve, is defined in
   follow-up share a 6-second retrieval budget; a failed follow-up is disclosed
   and prevents a verified-absence claim.
 
+## Memory audience (private / group)
+
+Every memory search carries an `audience` derived from host context only (never prompt text, tool arguments or plugin config):
+
+| Context | Audience |
+|---|---|
+| `agent:<id>:main`, `agent:<id>:dashboard:<id>`, `agent:<id>:<channel>[:<account>]:direct:<peer>` (chat type `direct` or unset, non-internal trigger) | `private`: everything except archived group/channel transcripts |
+| group or channel chat type, session keys with a `group`/`channel` segment, `cron`/`heartbeat`/`memory` triggers, subagents, missing or unparseable context | `group`: only archive rows from group/channel sessions; no private transcripts, main memory, documents, mail or native memory |
+
+The audience is sent as `audience=private|group` to `/unified/search` (requires openclaw-memory >= 1.45.0 for server-side enforcement). As defence in depth the client also drops, for a `group` audience, every result that is not a group/channel archive row. Facts and mail keep their owner-private guards and send `audience=private`.
+
 ## Unified memory search tool
 
 The plugin registers an explicit `unified_memory_search` tool that agents can

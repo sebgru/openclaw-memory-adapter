@@ -458,7 +458,7 @@ export function createFacts(api, config) {
       try {
         const check = () => readGuard(ctx);
         check();
-        const query = new URLSearchParams({ q: params.query, scope: params.scope ?? "all", profile: "tool", limit: String(params.maxResults ?? 5) });
+        const query = new URLSearchParams({ q: params.query, scope: params.scope ?? "all", profile: "tool", audience: "private", limit: String(params.maxResults ?? 5) });
         // Explicit markers also select the backend's private fact-log redaction path.
         query.set("fact_subject", params.fact_subject ?? "person:owner");
         query.set("fact_predicate", params.fact_predicate ?? "pref.language");
