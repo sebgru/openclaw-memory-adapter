@@ -236,3 +236,11 @@ test("intent routing composes with the facts lane", async () => {
     assert.equal(h.calls.length, before + 1);
   } finally { h.close(); }
 });
+
+test("owner private mail request is explicitly audience=private", async () => {
+  const h = harness();
+  try {
+    await h.run({ query: "plumber invoice", scope: "mail" });
+    assert.equal(new URL(h.mailCalls()[0].url).searchParams.get("audience"), "private");
+  } finally { h.close(); }
+});

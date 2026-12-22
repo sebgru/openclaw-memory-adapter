@@ -1,3 +1,5 @@
+import { filterPayloadForAudience } from "./audience.js";
+
 const DEFAULT_TIMEOUT_MS = 1500;
 const DEFAULT_MAX_RESULTS = 5;
 const DEFAULT_MAX_QUERY_LENGTH = 4000;
@@ -8,6 +10,7 @@ const MAX_PROVENANCE_FIELD_LENGTH = 256;
 const MAX_ALTERNATE_PROVENANCE = 3;
 const VALID_SCOPES = ["all", "main", "archive", "documents"];
 const VALID_PROFILES = ["prompt", "tool"];
+const VALID_AUDIENCES = ["private", "group"];
 const COVERAGE_SOURCES = ["main", "archive", "documents"];
 const COVERAGE_STATES = ["searched", "unavailable", "not_searched"];
 
@@ -25,6 +28,7 @@ function normalizeConfig(config = {}) {
     maxResultTextLength: Number.isInteger(config.maxResultTextLength) ? config.maxResultTextLength : DEFAULT_MAX_RESULT_TEXT_LENGTH,
     scope: config.scope === null ? null : (VALID_SCOPES.includes(config.scope) ? config.scope : "all"),
     profile: config.profile === null ? null : (VALID_PROFILES.includes(config.profile) ? config.profile : undefined),
+    audience: VALID_AUDIENCES.includes(config.audience) ? config.audience : undefined,
     deduplicateResults: config.deduplicateResults === true,
     requireServiceCoverage: config.requireServiceCoverage === true,
   };
@@ -187,13 +191,15 @@ async function searchService(query, config, fetchImpl, path, parentSignal) {
     const params = new URLSearchParams({ q: boundedQuery, limit: String(normalized.maxResults) });
     if (normalized.scope) params.set("scope", normalized.scope);
     if (normalized.profile) params.set("profile", normalized.profile);
+    if (normalized.audience) params.set("audience", normalized.audience);
     const response = await fetchImpl(`${normalized.endpoint}${path}?${params}`, {
       method: "GET",
       headers: { accept: "application/json" },
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`memory service returned HTTP ${response.status}`);
-    return normalizeResults(await response.json(), normalized.maxResults, normalized.maxResultTextLength, normalized.deduplicateResults);
+    const payload = filterPayloadForAudience(await response.json(), normalized.audience);
+    return normalizeResults(payload, normalized.maxResults, normalized.maxResultTextLength, normalized.deduplicateResults);
   } finally {
     clearTimeout(timer);
     parentSignal?.removeEventListener("abort", abortFromParent);

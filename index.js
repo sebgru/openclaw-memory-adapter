@@ -1,4 +1,5 @@
 import { createFacts, UNAVAILABLE } from "./src/facts.js";
+import { deriveAudience } from "./src/audience.js";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { LOW_CONFIDENCE_NOTICE, buildMemoryContextDetails, formatMemoryContext, searchUnified } from "./src/client.js";
 import { buildReceipt, formatReceiptNotice, receiptTraceSummary } from "./src/receipt.js";
@@ -13,6 +14,11 @@ const TOPIC_DOCUMENTS_NOTICE = "The focused document search for this turn's topi
 const TOPIC_DOCUMENTS_WARNING = "topic documents search unavailable";
 const DEFAULT_TIMEOUT_MS = 1500;
 const MAX_TARGETED_SEARCH_MS = 6000;
+
+// Native memory is workspace memory: never offered to a group audience.
+const refuseNativeForGroup = async () => {
+  throw new Error("native memory search is not available to a group audience");
+};
 
 function nextTurnId(event, ctx) {
   return (
@@ -115,6 +121,10 @@ export default definePluginEntry({
       const factNoticePromise = config.facts?.enabled === true ? facts.current(ctx) : undefined;
       const turnReceipts = config.turnReceipts === true;
       const scope = "all";
+      // Derived from host context only (never prompt text or tool args); fail closed.
+      const audience = deriveAudience(ctx);
+      const searchConfig = { ...config, audience };
+      const searchNativeForAudience = audience === "group" ? refuseNativeForGroup : searchNative;
       const turnId = turnReceipts ? nextTurnId(event, ctx) : undefined;
       const startedAt = turnReceipts ? Date.now() : undefined;
       const retrievalStartedAt = Date.now();
@@ -134,7 +144,7 @@ export default definePluginEntry({
         // documents lane degrades to a disclosed fallback.
         const documentsLane = topics.length
           ? searchUnified(event.prompt, {
-            ...config,
+            ...searchConfig,
             scope: "documents",
             profile: "prompt",
             timeoutMs: Math.min(topicSettings.timeoutMs ?? Infinity, configuredTimeoutMs, MAX_TARGETED_SEARCH_MS),
@@ -147,14 +157,14 @@ export default definePluginEntry({
           ? await routedPromptBaseline({
             prompt: event.prompt,
             ctx,
-            config,
+            config: searchConfig,
             settings: routing,
-            searchNative,
+            searchNative: searchNativeForAudience,
             searchService: searchUnified,
             timeoutMs: boundedTimeoutMs,
           })
           : await searchUnified(event.prompt, {
-            ...config,
+            ...searchConfig,
             scope,
             profile: "prompt",
             timeoutMs: boundedTimeoutMs,
@@ -170,7 +180,7 @@ export default definePluginEntry({
           if (remainingMs >= 250) {
             try {
               const targeted = await searchUnified(expandedQuery, {
-                ...config,
+                ...searchConfig,
                 scope: targetScope,
                 profile: "prompt",
                 timeoutMs: Math.min(configuredTimeoutMs, remainingMs),
@@ -291,6 +301,8 @@ export default definePluginEntry({
       description: "Search authoritative memory, output metadata, indexed documents, and the session archive through the external memory service.",
       parameters: mail.enabled ? MailSearchParameters : UnifiedMemorySearchParameters,
       execute: async (_toolCallId, params) => {
+        const audience = deriveAudience(ctx);
+        const searchConfig = { ...config, audience };
         const requestedScope = params.scope ?? config.scope ?? "all";
         const maxMailResults = params.maxResults ?? config.maxResults;
         if (requestedScope === "mail") {
@@ -334,14 +346,14 @@ export default definePluginEntry({
                 query: params.query,
                 scope,
                 ctx,
-                config: { ...config, maxResults },
+                config: { ...searchConfig, maxResults },
                 settings: routing,
-                searchNative,
+                searchNative: audience === "group" ? refuseNativeForGroup : searchNative,
                 searchService: searchUnified,
               })
               : undefined;
             const { results, warnings, conflicts, coverage, lowConfidence } = routed
-              ?? await searchUnified(params.query, { ...config, scope, profile: "tool", maxResults });
+              ?? await searchUnified(params.query, { ...searchConfig, scope, profile: "tool", maxResults });
             const { text: context, truncated, includedCount } = buildMemoryContextDetails(results);
             const receipt = buildReceipt({
               turnId,

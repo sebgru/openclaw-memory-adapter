@@ -45,7 +45,7 @@ export function createMail(api, config) {
       endpoint = new URL(normalized.endpoint);
     } catch { throw new FactsFailure("INVALID_ENDPOINT"); }
     if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new FactsFailure("INVALID_ENDPOINT");
-    const params = new URLSearchParams({ q: String(query).trim().slice(0, normalized.maxQueryLength), scope: "mail", profile: "tool", limit: String(normalized.maxResults) });
+    const params = new URLSearchParams({ q: String(query).trim().slice(0, normalized.maxQueryLength), scope: "mail", profile: "tool", audience: "private", limit: String(normalized.maxResults) });
     // Re-check immediately before the token leaves the process.
     guard(ctx);
     let response;
