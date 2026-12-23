@@ -67,6 +67,10 @@ function listAllows(list, value) {
   return !Array.isArray(list) || list.length === 0 || (value && list.includes(value));
 }
 
+function audienceStillCurrent(ctx, audience) {
+  return audience !== "private" || deriveAudience(ctx) === "private";
+}
+
 /**
  * Emits a bounded, non-sensitive JSON trace line for the receipt (turnId,
  * schema version, status, timing, bounded source identifiers - no raw query
@@ -171,6 +175,7 @@ export default definePluginEntry({
           });
         const nativeUnavailable = retrieval.nativeUnavailable === true;
         const documents = await documentsLane;
+        if (!audienceStillCurrent(ctx, audience)) throw new Error("memory audience is no longer current");
         let targetedSearchUnavailable = false;
         const evidenceResults = [...retrieval.results, ...(documents?.response?.results ?? [])];
         if (entityTarget && !hasEntityEvidence(evidenceResults, entityTarget)) {
@@ -230,6 +235,7 @@ export default definePluginEntry({
         // without fetching again, including when evidence retrieval failed.
         const factNotice = config.facts?.enabled === true
           ? facts.revalidateCurrent(ctx, await factNoticePromise) : undefined;
+        if (!audienceStillCurrent(ctx, audience)) throw new Error("memory audience is no longer current");
         const { results, warnings, conflicts, coverage, lowConfidence } = retrieval;
         if (warnings?.length) {
           api.logger.warn?.(`memory-adapter: service reported ${warnings.length} warning(s); details omitted`);
@@ -402,10 +408,12 @@ export default definePluginEntry({
             };
           }
         };
-        if (config.facts?.enabled === true || params.fact_subject !== undefined || params.fact_predicate !== undefined) {
-          return withMail(await facts.recall(ctx, params, () => searchEvidence(UNAVAILABLE)));
-        }
-        return withMail(await searchEvidence());
+        const result = await withMail(config.facts?.enabled === true || params.fact_subject !== undefined || params.fact_predicate !== undefined
+          ? await facts.recall(ctx, params, () => searchEvidence(UNAVAILABLE))
+          : await searchEvidence());
+        return audienceStillCurrent(ctx, audience)
+          ? result
+          : { content: [{ type: "text", text: FAILURE_NOTICE }], isError: true };
       },
     }), { name: "unified_memory_search" });
   },

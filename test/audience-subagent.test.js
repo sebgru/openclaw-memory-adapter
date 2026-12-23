@@ -103,6 +103,42 @@ test("prompt hook and tool: private-rooted subagent searches as private", async 
   });
 });
 
+test("prompt hook and tool discard private results when audience becomes stale during search", async () => {
+  const previous = globalThis.fetch;
+  let current = true;
+  const ctx = hostCtx(ownerPrivate(), {
+    agentId: "main",
+    trigger: "user",
+    assertMemoryAudienceCurrent: () => { if (!current) throw new Error("stale"); },
+  });
+  globalThis.fetch = async () => {
+    current = false;
+    return { ok: true, json: async () => ({ results: [MEMORY_ROW] }) };
+  };
+  try {
+    const prompt = await harness().beforePrompt({ prompt: "question" }, ctx);
+    assert.doesNotMatch(prompt.prependContext, /private note/);
+    current = true;
+    const tool = await harness(ctx).tool.execute("c1", { query: "q" });
+    assert.doesNotMatch(JSON.stringify(tool), /private note/);
+  } finally {
+    globalThis.fetch = previous;
+  }
+});
+
+test("prompt hook rechecks private audience immediately before emission", async () => {
+  await withFetch(async () => {
+    let checks = 0;
+    const ctx = hostCtx(ownerPrivate(), {
+      agentId: "main",
+      trigger: "user",
+      assertMemoryAudienceCurrent: () => { if (++checks === 3) throw new Error("stale"); },
+    });
+    const prompt = await harness().beforePrompt({ prompt: "question" }, ctx);
+    assert.doesNotMatch(prompt.prependContext, /private note/);
+  });
+});
+
 test("prompt hook and tool: group-rooted subagent searches as group", async () => {
   await withFetch(async (requests) => {
     const ctx = hostCtx(conversation("agent:main:telegram:group:g1"), { agentId: "main", trigger: "user" });
