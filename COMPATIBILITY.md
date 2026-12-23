@@ -25,6 +25,19 @@ SecretRef (`source: exec`, `provider: secretref`, `id: MEMORY_FACTS_WRITE_TOKEN`
 missing secret fails closed. SDK export `openclaw/plugin-sdk/secret-input-runtime`
 and manifest `configContracts.secretInputs` must exist in the candidate image.
 
+### Subagent memory audience inheritance (v1.18.0)
+
+Search audience for `agent:<id>:subagent:<id>` sessions comes only from the
+host-minted `ctx.memoryAudience` (hook context built by `buildAgentHookContext` /
+`promptBuildHookContext`, tool context `memoryAudience`). Per OpenClaw's
+`docs/tools/subagents/nesting.md` ("Memory audience inheritance"), the host records
+`spawnedBy`, `spawnedBySessionId`, `parentSessionLifecycleRevision` and
+`spawnedBySenderIsOwner`, validates every hop (`resolveMemoryAudienceFromEntry`,
+max 64 hops, stale/cyclic/cross-agent lineage denied) and mints `owner-private`
+only when the root is an owner direct chat; providers must not walk lineage.
+The adapter requires `kind === "owner-private"`, `agentId` equal to the session's
+agent and a passing `assertMemoryAudienceCurrent()`; anything else is `group`.
+
 ### Telegram and WebChat host-context contract (2026-11-26)
 
 Both channels use the same host-projected write gates: always

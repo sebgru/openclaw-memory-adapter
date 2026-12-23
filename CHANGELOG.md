@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.18.0
+
+- Subagent sessions now inherit the **private** memory audience when the session that spawned them (through any number of nested spawns) is an owner private chat. The adapter consumes only the host-minted `ctx.memoryAudience` (`owner-private`, same agent id, passing `assertMemoryAudienceCurrent()`), which OpenClaw resolves by validating every spawn-lineage hop; it does not walk lineage itself and ignores tool arguments and plugin config.
+- Unchanged and fail closed: subagents whose parent is a group/channel/cron/unknown session, with missing, stale, malformed or other-agent audiences stay `group`; cron/heartbeat/memory triggers stay `group`. Facts and the private mail lane still refuse subagents.
+
 ## 1.17.0
 
 - Add a per-turn **memory audience** (`private` / `group`) derived only from host context (`ctx.chatType`, `ctx.sessionKey`, `ctx.trigger`) and sent as `audience=` on every `/unified/search` request, in both the `before_prompt_build` injection and the `unified_memory_search` tool path (including the topic documents lane, entity follow-up and native-routing service lanes). Direct (`telegram:direct`, `dashboard`) and `agent:<id>:main` sessions are `private`; group, channel, cron/heartbeat/memory-trigger, subagent, missing or unparseable contexts are `group` (fail closed). Plugin config cannot override the derived audience.

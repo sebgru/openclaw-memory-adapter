@@ -56,7 +56,10 @@ Every memory search carries an `audience` derived from host context only (never 
 | Context | Audience |
 |---|---|
 | `agent:<id>:main`, `agent:<id>:dashboard:<id>`, `agent:<id>:<channel>[:<account>]:direct:<peer>` (chat type `direct` or unset, non-internal trigger) | `private`: everything except archived group/channel transcripts |
-| group or channel chat type, session keys with a `group`/`channel` segment, `cron`/`heartbeat`/`memory` triggers, subagents, missing or unparseable context | `group`: only archive rows from group/channel sessions; no private transcripts, main memory, documents, mail or native memory |
+| `agent:<id>:subagent:<id>` whose host-minted `ctx.memoryAudience` is a current `owner-private` audience for the same agent (the host-validated root of its spawn lineage is an owner direct chat, including nested subagents) | `private` |
+| group or channel chat type, session keys with a `group`/`channel` segment, `cron`/`heartbeat`/`memory` triggers, subagents whose host-resolved root is not an owner private chat, missing or unparseable context | `group`: only archive rows from group/channel sessions; no private transcripts, main memory, documents, mail or native memory |
+
+Subagents inherit the private audience only from the host: OpenClaw records spawn lineage (`spawnedBy`, `spawnedBySessionId`, parent lifecycle revision, owner status) as host-owned facts, validates every parent hop, and supplies the resolved root audience as `ctx.memoryAudience` (`{ kind: "owner-private", agentId }` only when the root is an owner direct chat). The adapter does not walk lineage and never reads a parent key from tool arguments, prompt text or plugin config. A missing, `conversation`, malformed, other-agent or stale (`assertMemoryAudienceCurrent()` throws) audience, or a group/cron/unknown parent, stays `group`. Facts and mail still refuse subagents.
 
 The audience is sent as `audience=private|group` to `/unified/search` (requires openclaw-memory >= 1.45.0 for server-side enforcement). As defence in depth the client also drops, for a `group` audience, every result that is not a group/channel archive row. Facts and mail keep their owner-private guards and send `audience=private`.
 
