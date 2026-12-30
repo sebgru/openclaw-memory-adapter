@@ -140,9 +140,6 @@ export default definePluginEntry({
         const expandedQuery = expandLinkedAlias(event.prompt, entityTarget) ?? entityTarget;
         const targetScope = isDocumentIdentifier(entityTarget) ? "documents" : scope;
         const configuredTimeoutMs = Number.isInteger(config.timeoutMs) ? config.timeoutMs : DEFAULT_TIMEOUT_MS;
-        const boundedTimeoutMs = entityTarget
-          ? Math.min(configuredTimeoutMs, MAX_TARGETED_SEARCH_MS)
-          : configuredTimeoutMs;
         const topicSettings = topicTriggerSettings(config.topicTrigger);
         const topics = topicSettings.enabled ? detectTopics(event.prompt, config.topicTrigger) : [];
         // Runs in parallel with the baseline search, so it adds no wall-clock
@@ -167,13 +164,13 @@ export default definePluginEntry({
             settings: routing,
             searchNative: searchNativeForAudience,
             searchService: searchUnified,
-            timeoutMs: boundedTimeoutMs,
+            timeoutMs: configuredTimeoutMs,
           })
           : await searchUnified(event.prompt, {
             ...searchConfig,
             scope,
             profile: "prompt",
-            timeoutMs: boundedTimeoutMs,
+            timeoutMs: configuredTimeoutMs,
           });
         const nativeUnavailable = retrieval.nativeUnavailable === true;
         const documents = await documentsLane;
