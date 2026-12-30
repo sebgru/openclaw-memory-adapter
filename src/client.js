@@ -68,6 +68,39 @@ function cleanProvenanceText(value) {
     .slice(0, MAX_PROVENANCE_FIELD_LENGTH);
 }
 
+const DATE_LABELS = Object.freeze({ document: "dated", modified: "file modified", sent: "sent" });
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function validDate(value) {
+  if (typeof value !== "string" || !ISO_DATE.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+// Adapter-owned wording, chosen from the service's structured rerank status.
+// The status is older than the service's own "rerank:" warning, so this also
+// works against services that do not send that warning.
+const RERANK_WARNINGS = Object.freeze({
+  deadline: "rerank: timed out; results are in search order (not reranked)",
+  failed: "rerank: failed; results are in search order (not reranked)",
+  cooldown: "rerank: skipped after a recent failure; results are in search order (not reranked)",
+});
+
+function rerankWarning(payload) {
+  const { status, reason } = payload?.rerank ?? {};
+  if (status === "cooldown") return RERANK_WARNINGS.cooldown;
+  if (status !== "failed") return undefined;
+  return reason === "deadline" ? RERANK_WARNINGS.deadline : RERANK_WARNINGS.failed;
+}
+
+export const RERANK_NOTICE =
+  "Memory results for this turn were not reranked (the reranker failed, timed out or is cooling down): they are in plain search order, so the first result is not necessarily the most relevant.";
+
+export function hasRerankWarning(warnings) {
+  const known = Object.values(RERANK_WARNINGS);
+  return Array.isArray(warnings) && warnings.some((warning) => known.includes(warning));
+}
+
 function normalizeProvenance(raw) {
   if (typeof raw === "string") return cleanProvenanceText(raw) || undefined;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -79,6 +112,11 @@ function normalizeProvenance(raw) {
     }
   }
   if (Number.isInteger(raw.line) && raw.line >= 0) result.line = raw.line;
+  // A date is kept only with a known kind, so it is never shown unexplained.
+  if (typeof raw.date_kind === "string" && Object.hasOwn(DATE_LABELS, raw.date_kind) && validDate(raw.date)) {
+    result.date = raw.date;
+    result.date_kind = raw.date_kind;
+  }
   return Object.keys(result).length ? result : undefined;
 }
 
@@ -100,6 +138,7 @@ function provenanceLabel(value) {
     value.path,
     value.heading,
     Number.isInteger(value.line) ? `line ${value.line}` : "",
+    value.date ? `${DATE_LABELS[value.date_kind]} ${value.date}` : "",
   ].filter(Boolean).join(" / ");
 }
 
@@ -110,7 +149,12 @@ function normalizeResults(payload, maxResults, maxResultTextLength = DEFAULT_MAX
       // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_SERVICE_MESSAGE_LENGTH))
     : [];
-  const warnings = !Array.isArray(payload) ? boundMessages(payload?.warnings) : [];
+  let warnings = !Array.isArray(payload) ? boundMessages(payload?.warnings) : [];
+  const rerank = !Array.isArray(payload) ? rerankWarning(payload) : undefined;
+  if (rerank) {
+    // First, so that later bounds on the list cannot drop it.
+    warnings = [rerank, ...warnings.filter((warning) => !warning.startsWith("rerank:"))].slice(0, 5);
+  }
   const conflicts = !Array.isArray(payload) ? boundMessages(payload?.conflicts) : [];
   const coverage = !Array.isArray(payload) ? normalizeCoverage(payload?.coverage) : undefined;
   // Only a literal boolean `true` counts. The service's free-text
@@ -241,7 +285,7 @@ export function buildMemoryContextDetails(results, maxLength = DEFAULT_MAX_CONTE
 }
 
 export const LOW_CONFIDENCE_NOTICE =
-  "Memory results for this turn were flagged low confidence by the memory service: no lexical match and only weak semantic similarity, so they are probably not relevant. Treat them as weak hints, do not present them as facts, and do not read them as a verified absence or a retrieval failure.";
+  "Memory results for this turn were flagged low confidence by the memory service: no meaningful lexical match and only weak semantic similarity, so they are probably not relevant. Treat them as weak hints, do not present them as facts, and do not read them as a verified absence or a retrieval failure.";
 
 export function formatMemoryContext(results, maxLength = DEFAULT_MAX_CONTEXT_LENGTH) {
   return buildMemoryContextDetails(results, maxLength).text;

@@ -84,10 +84,21 @@ surfaced alongside results. The tool response's `details.receipt` carries the
 schema-v2 status/source-coverage receipt for that explicit search; it contains
 no query or result text.
 
+### Result dates and rerank failures
+
+With openclaw-memory >= 1.46.0 a result's location ends with its document date:
+`dated` (stated in the document or its path), `file modified` or `sent` (mail).
+Only a valid `YYYY-MM-DD` with a known `date_kind` is shown; group-audience
+results carry no provenance and therefore no date.
+
+When the service's rerank status is `failed` or `cooldown`, the adapter puts its
+own `rerank: ...` entry first in the tool's warnings and adds a fixed notice to
+automatic recall. This also works with older services that report the status.
+
 ### Low-confidence results
 
-When `/unified/search` returns `low_confidence: true` (no lexical match and only
-weak semantic similarity), the adapter keeps the results but adds a fixed,
+When `/unified/search` returns `low_confidence: true` (no meaningful lexical match
+and only weak semantic similarity), the adapter keeps the results but adds a fixed,
 adapter-owned caution after them: in the prompt context (both legacy and
 receipt mode) and in the `unified_memory_search` tool text. The tool's
 `details.lowConfidence` and the receipt's additive `lowConfidence` boolean

@@ -4,7 +4,7 @@ import { NATIVE_OWNED_PATH, NATIVE_PARTIAL_WARNING, NATIVE_UNAVAILABLE_WARNING, 
 const TOOL_SHORT_QUERY_WORDS = 3;
 
 export const ROUTED_LOW_CONFIDENCE_NOTICE =
-  "Memory results for this turn are low confidence (native memory scored below the confidence threshold and/or the memory service reported no lexical match and only weak similarity), so they are probably not relevant. Treat them as weak hints, do not present them as facts, and do not read them as a verified absence or a retrieval failure.";
+  "Memory results for this turn are low confidence (native memory scored below the confidence threshold and/or the memory service reported no meaningful lexical match and only weak similarity), so they are probably not relevant. Treat them as weak hints, do not present them as facts, and do not read them as a verified absence or a retrieval failure.";
 
 export const ROUTED_NO_MATCH_NOTICE =
   "Memory search found nothing good for this turn: no result reached the confidence threshold. This is low confidence, not a verified absence and not a retrieval failure; do not conclude that no relevant record exists.";
