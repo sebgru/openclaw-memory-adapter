@@ -71,6 +71,12 @@ function cleanProvenanceText(value) {
 const DATE_LABELS = Object.freeze({ document: "dated", modified: "file modified", sent: "sent" });
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+function validDate(value) {
+  if (typeof value !== "string" || !ISO_DATE.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 // Adapter-owned wording, chosen from the service's structured rerank status.
 // The status is older than the service's own "rerank:" warning, so this also
 // works against services that do not send that warning.
@@ -107,7 +113,7 @@ function normalizeProvenance(raw) {
   }
   if (Number.isInteger(raw.line) && raw.line >= 0) result.line = raw.line;
   // A date is kept only with a known kind, so it is never shown unexplained.
-  if (Object.hasOwn(DATE_LABELS, raw.date_kind) && ISO_DATE.test(raw.date)) {
+  if (typeof raw.date_kind === "string" && Object.hasOwn(DATE_LABELS, raw.date_kind) && validDate(raw.date)) {
     result.date = raw.date;
     result.date_kind = raw.date_kind;
   }
