@@ -45,9 +45,10 @@ What this plugin is for, and what every change must preserve, is defined in
   use `scope=documents`; other targets use `scope=all`. It does not guess
   aliases: an explicitly linked `aka`/`alias`/`also known as` pair in the
   current prompt is included in the same query. A missing result is not proof
-  of absence. The baseline and
-  follow-up share a 6-second retrieval budget; a failed follow-up is disclosed
-  and prevents a verified-absence claim.
+  of absence. The baseline search uses
+  the configured `timeoutMs`; the follow-up only runs within 6 seconds of the
+  start of retrieval. A failed follow-up is disclosed and prevents a
+  verified-absence claim.
 
 ## Memory audience (private / group)
 
@@ -282,10 +283,10 @@ configured allowlists never run either search.
 
 **Budget.** The documents lookup uses the adapter `timeoutMs` (or the lower
 `topicTrigger.timeoutMs`), capped at six seconds. It adds no wall-clock time
-beyond the baseline timeout and shares the existing six-second turn budget with
-the optional exact-entity follow-up, so a turn issues at most three requests:
-baseline, documents, and one entity follow-up. The adapter timeout is not
-raised.
+beyond the baseline timeout. The baseline search itself uses the adapter
+`timeoutMs`; the optional exact-entity follow-up only runs within six seconds of
+the start of retrieval. A turn issues at most three requests: baseline,
+documents, and one entity follow-up. The adapter timeout is not raised.
 
 **Failure is soft and disclosed.** If the documents lookup fails or times out,
 the baseline context is still injected, with a fixed notice that the focused
