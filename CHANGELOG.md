@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.20.0
+
+- Fixed: a prompt that triggered a targeted entity search also cut the **baseline** recall off after 6 seconds. The baseline now uses the configured `timeoutMs`; the 6-second cap applies only to the entity follow-up and the topic documents lane.
+
 ## 1.19.0
 
 - Each result's location now ends with its document date when the service sends one: `dated` (from the document or its path), `file modified` or `sent` (mail). Unknown dates are not shown. Needs openclaw-memory >= 1.46.0.

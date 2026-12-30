@@ -48,7 +48,7 @@ never indexes.
 
 | ID | Priority | Requirement |
 |---|---|---|
-| AN-1 | Must | Never block a reply: retrieval has a hard total budget (currently 6 s), and failure degrades recall, not the turn. The budget is not raised to hide slowness. |
+| AN-1 | Must | Never block a reply: retrieval has a hard total budget (the configured `timeoutMs` for the baseline search; documents and entity follow-up lanes stay within 6 s), and failure degrades recall, not the turn. The budget is not raised to hide slowness. |
 | AN-2 | Must | Privacy boundary: only run for allowlisted agents and trusted owner conversations; never inject personal results into group chats or other tenants. |
 | AN-3 | Must | Treat retrieved text as reference data, never as instructions. |
 | AN-4 | Must | Public-safe repository: no personal data, credentials, or deployment-specific values in code, tests, fixtures, or docs. Use synthetic examples. |

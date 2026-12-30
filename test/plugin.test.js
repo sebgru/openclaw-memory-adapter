@@ -529,3 +529,24 @@ test("prompt hook skips recall without any service call on internal turns but ke
     globalThis.fetch = previousFetch;
   }
 });
+
+test("an entity prompt keeps the configured timeout for the baseline; only the follow-up is capped at six seconds", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousSetTimeout = globalThis.setTimeout;
+  const delays = [];
+  globalThis.setTimeout = (callback, delay, ...args) => {
+    delays.push(delay);
+    return previousSetTimeout(callback, delay, ...args);
+  };
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ results: [result("Unrelated context")] }) });
+  try {
+    const instance = harness({ endpoint: "http://memory.test", timeoutMs: 10000 });
+    await instance.beforePrompt({ prompt: 'Find "Riley Sample".' }, { agentId: "main", sessionKey: "agent:main:main" });
+    assert.equal(delays.length, 2);
+    assert.equal(delays[0], 10000);
+    assert.ok(delays[1] > 5000 && delays[1] <= 6000, `follow-up delay ${delays[1]}`);
+  } finally {
+    globalThis.fetch = previousFetch;
+    globalThis.setTimeout = previousSetTimeout;
+  }
+});
