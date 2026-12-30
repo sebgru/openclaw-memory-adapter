@@ -182,7 +182,7 @@ function formatReceiptNotice(receipt, { lowConfidenceNotice } = {}) {
     parts.push(lowConfidenceNotice);
   } else if (receipt.lowConfidence) {
     parts.push(
-      "The memory service flagged these results as low confidence (no lexical match, weak semantic similarity): treat them as weak hints that are probably not relevant, not as facts. This is neither a verified absence nor a retrieval failure.",
+      "The memory service flagged these results as low confidence (no meaningful lexical match, weak semantic similarity): treat them as weak hints that are probably not relevant, not as facts. This is neither a verified absence nor a retrieval failure.",
     );
   }
 

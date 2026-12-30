@@ -1,7 +1,9 @@
 import { createFacts, UNAVAILABLE } from "./src/facts.js";
 import { deriveAudience } from "./src/audience.js";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
-import { LOW_CONFIDENCE_NOTICE, buildMemoryContextDetails, formatMemoryContext, searchUnified } from "./src/client.js";
+import {
+  LOW_CONFIDENCE_NOTICE, RERANK_NOTICE, buildMemoryContextDetails, formatMemoryContext, hasRerankWarning, searchUnified,
+} from "./src/client.js";
 import { buildReceipt, formatReceiptNotice, receiptTraceSummary } from "./src/receipt.js";
 import { detectTopics, mergeDocumentLane, topicTriggerSettings } from "./src/topic-trigger.js";
 import { expandLinkedAlias, extractEntityTarget, hasEntityEvidence, isDocumentIdentifier, mergeSearchResponses } from "./src/entity-query.js";
@@ -241,6 +243,7 @@ export default definePluginEntry({
           api.logger.warn?.(`memory-adapter: service reported ${warnings.length} warning(s); details omitted`);
         }
         const maxContextLength = Number.isInteger(config.maxContextLength) ? config.maxContextLength : undefined;
+        const rerankNotice = results.length && hasRerankWarning(warnings) ? RERANK_NOTICE : "";
         if (!turnReceipts) {
           const context = formatMemoryContext(results, maxContextLength);
           const entityWarning = targetedSearchUnavailable
@@ -249,7 +252,7 @@ export default definePluginEntry({
           const lowConfidenceWarning = lowConfidence ? (context ? lowConfidenceNotice : (results.length === 0 && routing.enabled ? ROUTED_NO_MATCH_NOTICE : "")) : "";
           const topicWarning = documents?.failed ? TOPIC_DOCUMENTS_NOTICE : "";
           const nativeWarning = nativeUnavailable ? NATIVE_UNAVAILABLE_NOTICE : "";
-          const prependContext = [factNotice, context, lowConfidenceWarning, entityWarning, topicWarning, nativeWarning].filter(Boolean).join("\n\n");
+          const prependContext = [factNotice, context, lowConfidenceWarning, rerankNotice, entityWarning, topicWarning, nativeWarning].filter(Boolean).join("\n\n");
           return prependContext ? { prependContext } : undefined;
         }
         const { text: context, truncated, includedCount } = buildMemoryContextDetails(results, maxContextLength);
@@ -275,6 +278,7 @@ export default definePluginEntry({
           factNotice,
           hasUsableContext ? context : "",
           notice,
+          hasUsableContext ? rerankNotice : "",
           nativeUnavailable ? NATIVE_UNAVAILABLE_NOTICE : "",
         ].filter(Boolean).join("\n\n");
         return { prependContext };

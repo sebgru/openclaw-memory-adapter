@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.19.0
+
+- Each result's location now ends with its document date when the service sends one: `dated` (from the document or its path), `file modified` or `sent` (mail). Unknown dates are not shown. Needs openclaw-memory >= 1.46.0.
+- A failed, timed-out or cooling-down rerank now appears as a `rerank:` warning in tool results and as a notice in automatic recall. The wording is adapter-owned and derived from the service's structured rerank status, so it also works with older services.
+- The low-confidence notices now say "no meaningful lexical match", matching openclaw-memory 1.46.0.
+- Compatible both ways: older services send no dates; older adapters ignore the new fields and show the service warning. Deploy order does not matter.
+
 ## 1.18.0
 
 - Subagent sessions now inherit the **private** memory audience when the session that spawned them (through any number of nested spawns) is an owner private chat. The adapter consumes only the host-minted `ctx.memoryAudience` (`owner-private`, same agent id, passing `assertMemoryAudienceCurrent()`), which OpenClaw resolves by validating every spawn-lineage hop; it does not walk lineage itself and ignores tool arguments and plugin config.
